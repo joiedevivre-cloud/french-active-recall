@@ -24,6 +24,17 @@ export interface GrammarSkillInput {
   correctAttempts: number;
 }
 
+/**
+ * Per-expression practice priority (src/features/practice/practiceCore.ts
+ * expressionPrioritySignals): recently wrong, slow to start answering,
+ * hint-dependent, writing-ok-but-speaking-weak, due. Optional -- without it
+ * the queue is built exactly as before.
+ */
+export interface PracticeSignalInput {
+  score: number;
+  speakingGap: boolean;
+}
+
 export interface DailyLimits {
   dailyReviewLimit: number;
   dailyNewLimit: number;
@@ -77,13 +88,32 @@ export function buildTodayQueue(input: {
   recentlyWrong: RecentlyWrongInput[];
   grammarSkills: GrammarSkillInput[];
   limits: DailyLimits;
+  practiceSignals?: Map<string, PracticeSignalInput>;
   now?: Date;
 }): TodayQueue {
   const now = input.now ?? new Date();
   const recentlyWrongIds = new Set(input.recentlyWrong.map((r) => r.expressionId));
+  const signals = input.practiceSignals;
+
+  /**
+   * With practice signals: priority score first, plus up to +2 for being
+   * overdue (capped at 14 days) so a long-forgotten card still climbs, plus
+   * the review-side "again in the last 14 days" signal when the practice
+   * stats didn't already count it.
+   */
+  function rankScore(rs: ReviewStateInput): number {
+    const sig = signals!.get(rs.expressionId);
+    const overdueBonus = (Math.min(Math.max(daysOverdue(rs.dueAt, now), 0), 14) / 14) * 2;
+    const legacyWrong = recentlyWrongIds.has(rs.expressionId) && !(sig && sig.score >= 3) ? 3 : 0;
+    return (sig?.score ?? 0) + overdueBonus + legacyWrong;
+  }
 
   const dueCandidates = input.reviewStates.filter((rs) => rs.state !== 'new');
   const rankedDue = [...dueCandidates].sort((a, b) => {
+    if (signals) {
+      const diff = rankScore(b) - rankScore(a);
+      if (Math.abs(diff) > 1e-9) return diff;
+    }
     const overdueDiff = daysOverdue(b.dueAt, now) - daysOverdue(a.dueAt, now);
     if (overdueDiff !== 0) return overdueDiff;
     const wrongDiff = Number(recentlyWrongIds.has(b.expressionId)) - Number(recentlyWrongIds.has(a.expressionId));
@@ -124,8 +154,19 @@ export function buildTodayQueue(input: {
     return picked;
   }
 
+  // Expressions that are fine in writing but weak/untried in speaking get
+  // the speaking slots first (before writing slots can take them).
+  const reservedSpeaking: TodayQueueSlot[] = [];
+  if (signals) {
+    for (const item of pool) {
+      if (reservedSpeaking.length >= input.limits.dailySpeakingTarget) break;
+      if (!remaining.has(item.reviewStateId) || !signals.get(item.expressionId)?.speakingGap) continue;
+      remaining.delete(item.reviewStateId);
+      reservedSpeaking.push({ type: 'speaking', reviewStateId: item.reviewStateId, expressionId: item.expressionId });
+    }
+  }
   const writingSlots = takeSlots(input.limits.dailyWritingTarget, 'writing');
-  const speakingSlots = takeSlots(input.limits.dailySpeakingTarget, 'speaking');
+  const speakingSlots = [...reservedSpeaking, ...takeSlots(input.limits.dailySpeakingTarget - reservedSpeaking.length, 'speaking')];
   const reviewSlots = pool.filter((p) => remaining.has(p.reviewStateId)).map((p) => ({ type: 'review' as const, reviewStateId: p.reviewStateId, expressionId: p.expressionId }));
 
   return { slots: [...reviewSlots, ...writingSlots, ...speakingSlots], droppedOverdueCount };

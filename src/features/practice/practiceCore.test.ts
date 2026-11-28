@@ -310,3 +310,24 @@ describe('exercise generation v2 + correction criteria (shared with the Edge Fun
     }
   });
 });
+
+describe('expressionPrioritySignals (rolled up for the 오늘의 학습 queue)', () => {
+  it('takes the most urgent construction per expression and unions reasons + speaking gap', async () => {
+    const { expressionPrioritySignals } = await import('./practiceCore');
+    const ck = constructionKeyOf('lutter contre + groupe nominal');
+    const stats = computeTargetStats(
+      catalog,
+      [
+        attempt({ construction_key: ck, attempt_type: 'writing', self_rating: 'easy', created_at: '2026-11-20T00:00:00Z' }),
+        attempt({ construction_key: ck, attempt_type: 'writing', self_rating: 'easy', created_at: '2026-11-21T00:00:00Z' }),
+        attempt({ construction_key: ck, attempt_type: 'writing', self_rating: 'easy', created_at: '2026-11-22T00:00:00Z' }),
+        attempt({ expression_id: 'confier', construction_key: constructionKeyOf('confier + COD + COI'), self_rating: 'again', hint_used: true, practice_meta: { response_start_ms: 15000 } }),
+      ],
+      [{ expression_id: 'confier', due_at: '2026-11-27T00:00:00Z', last_reviewed_at: null }]
+    );
+    const sig = expressionPrioritySignals(catalog, stats, now);
+    expect(sig.get('lutter')).toMatchObject({ speakingGap: true, reasons: ['speaking_gap'] });
+    expect(new Set(sig.get('confier')!.reasons)).toEqual(new Set(['recent_wrong', 'slow', 'hint', 'due']));
+    expect(sig.get('confier')!.score).toBeGreaterThan(sig.get('lutter')!.score);
+  });
+});

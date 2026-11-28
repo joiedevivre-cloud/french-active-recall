@@ -15,6 +15,8 @@ import { TransformCard } from '@/features/review/cards/TransformCard';
 import { KoreanPromptCard } from '@/features/review/cards/KoreanPromptCard';
 import { SituationalCard } from '@/features/review/cards/SituationalCard';
 import { SpeakingCard } from '@/features/review/cards/SpeakingCard';
+import { usePracticeCatalog } from '@/features/practice/practiceData';
+import { expressionPrioritySignals, PRIORITY_REASON_LABEL } from '@/features/practice/practiceCore';
 
 const RECENTLY_WRONG_WINDOW_DAYS = 14;
 
@@ -107,7 +109,21 @@ export default function TodayPractice() {
     },
   });
 
-  const ready = !!settings && !!reviewStateRows && !!recentlyWrong && !!grammarSkills;
+  // Practice priority signals (recent wrong / slow / hints / speaking gap / due).
+  // If loading them fails the queue is still built, just without them.
+  // Frozen once per visit: a background refetch must never reorder the queue
+  // under the learner (the index would then point at a different card).
+  const practiceCatalog = usePracticeCatalog();
+  const [frozenSignals, setFrozenSignals] = useState<{ value: ReturnType<typeof expressionPrioritySignals> | undefined } | null>(null);
+  useEffect(() => {
+    if (frozenSignals) return;
+    if (practiceCatalog.data) setFrozenSignals({ value: expressionPrioritySignals(practiceCatalog.data.catalog, practiceCatalog.data.stats, new Date()) });
+    else if (practiceCatalog.isError) setFrozenSignals({ value: undefined });
+  }, [practiceCatalog.data, practiceCatalog.isError, frozenSignals]);
+  const practiceSignals = frozenSignals?.value;
+  const signalsSettled = frozenSignals !== null;
+
+  const ready = !!settings && !!reviewStateRows && !!recentlyWrong && !!grammarSkills && signalsSettled;
 
   const queue = ready
     ? buildTodayQueue({
@@ -130,6 +146,7 @@ export default function TodayPractice() {
           dailyWritingTarget: settings!.daily_writing_target,
           dailySpeakingTarget: settings!.daily_speaking_target,
         },
+        practiceSignals,
       })
     : null;
 
@@ -211,6 +228,11 @@ export default function TodayPractice() {
       <p className="text-xs text-slate-400">
         남은 카드: {queue!.slots.length - index}개 · 완료 {completedCount}개
       </p>
+      {(practiceSignals?.get(currentSlot.expressionId)?.reasons ?? []).length > 0 && (
+        <p className="-mt-2 text-[11px] text-amber-600 dark:text-amber-400">
+          우선 출제: {practiceSignals!.get(currentSlot.expressionId)!.reasons.map((r) => PRIORITY_REASON_LABEL[r]).join(' · ')}
+        </p>
+      )}
 
       {currentSlot.type === 'review' &&
         (expr.expression_examples?.[0] ? (

@@ -148,3 +148,98 @@ describe('buildTodayQueue writing/speaking slot carve-out (no double-counting)',
     expect(result.slots.find((s) => s.type === 'writing')?.reviewStateId).toBe('r0');
   });
 });
+
+describe('buildTodayQueue with practice priority signals', () => {
+  const noSlots = { ...defaultLimits, dailyWritingTarget: 0, dailySpeakingTarget: 0 };
+
+  it('without signals the order is exactly the previous behavior', () => {
+    const a = row({ reviewStateId: 'a', expressionId: 'e-a', dueAt: '2026-06-01T00:00:00Z' });
+    const b = row({ reviewStateId: 'b', expressionId: 'e-b', dueAt: '2026-06-14T00:00:00Z' });
+    const without = buildTodayQueue({ reviewStates: [b, a], recentlyWrong: [], grammarSkills: [], limits: noSlots, now: NOW });
+    const emptySignals = buildTodayQueue({ reviewStates: [b, a], recentlyWrong: [], grammarSkills: [], limits: noSlots, now: NOW, practiceSignals: new Map() });
+    expect(without.slots.map((s) => s.reviewStateId)).toEqual(['a', 'b']);
+    expect(emptySignals.slots.map((s) => s.reviewStateId)).toEqual(['a', 'b']);
+  });
+
+  it('a high-priority card (recently wrong / slow / hints) outranks a slightly more overdue one', () => {
+    const urgent = row({ reviewStateId: 'u', expressionId: 'e-u', dueAt: '2026-06-14T00:00:00Z' });
+    const calm = row({ reviewStateId: 'c', expressionId: 'e-c', dueAt: '2026-06-12T00:00:00Z' });
+    const result = buildTodayQueue({
+      reviewStates: [calm, urgent],
+      recentlyWrong: [],
+      grammarSkills: [],
+      limits: noSlots,
+      now: NOW,
+      practiceSignals: new Map([
+        ['e-u', { score: 7.5, speakingGap: false }],
+        ['e-c', { score: 2.2, speakingGap: false }],
+      ]),
+    });
+    expect(result.slots.map((s) => s.reviewStateId)).toEqual(['u', 'c']);
+  });
+
+  it('a long-overdue card still climbs (overdue bonus) and decides who fits under the daily cap', () => {
+    const forgotten = row({ reviewStateId: 'f', expressionId: 'e-f', dueAt: '2026-05-01T00:00:00Z' });
+    const mild = row({ reviewStateId: 'm', expressionId: 'e-m', dueAt: '2026-06-14T00:00:00Z' });
+    const result = buildTodayQueue({
+      reviewStates: [mild, forgotten],
+      recentlyWrong: [],
+      grammarSkills: [],
+      limits: { ...noSlots, dailyReviewLimit: 1 },
+      now: NOW,
+      practiceSignals: new Map([
+        ['e-f', { score: 2.2, speakingGap: false }],
+        ['e-m', { score: 3.5, speakingGap: false }],
+      ]),
+    });
+    // 2.2 + 2 (14+ days overdue) = 4.2 > 3.5 + ~0.14
+    expect(result.slots.map((s) => s.reviewStateId)).toEqual(['f']);
+    expect(result.droppedOverdueCount).toBe(1);
+  });
+
+  it('a review-side "again" with no practice history still counts as recently wrong', () => {
+    const wrong = row({ reviewStateId: 'w', expressionId: 'e-w', dueAt: '2026-06-14T00:00:00Z' });
+    const other = row({ reviewStateId: 'o', expressionId: 'e-o', dueAt: '2026-06-14T00:00:00Z' });
+    const result = buildTodayQueue({
+      reviewStates: [other, wrong],
+      recentlyWrong: [{ expressionId: 'e-w' }],
+      grammarSkills: [],
+      limits: noSlots,
+      now: NOW,
+      practiceSignals: new Map([['e-o', { score: 2.5, speakingGap: false }]]),
+    });
+    expect(result.slots.map((s) => s.reviewStateId)).toEqual(['w', 'o']);
+  });
+
+  it('writing-ok-but-speaking-weak expressions get the speaking slots, not writing ones', () => {
+    const gap = row({ reviewStateId: 'g', expressionId: 'e-g', dueAt: '2026-06-10T00:00:00Z' });
+    const plain = row({ reviewStateId: 'p', expressionId: 'e-p', dueAt: '2026-06-11T00:00:00Z' });
+    const result = buildTodayQueue({
+      reviewStates: [gap, plain],
+      recentlyWrong: [],
+      grammarSkills: [],
+      limits: { ...defaultLimits, dailyWritingTarget: 1, dailySpeakingTarget: 1 },
+      now: NOW,
+      practiceSignals: new Map([
+        ['e-g', { score: 5, speakingGap: true }],
+        ['e-p', { score: 3, speakingGap: false }],
+      ]),
+    });
+    expect(result.slots.find((s) => s.type === 'speaking')?.reviewStateId).toBe('g');
+    expect(result.slots.find((s) => s.type === 'writing')?.reviewStateId).toBe('p');
+  });
+
+  it('never adds cards: slots are still carved out of the capped set', () => {
+    const states = Array.from({ length: 6 }, (_, i) => row({ reviewStateId: `r${i}`, expressionId: `e${i}`, dueAt: '2026-06-10T00:00:00Z' }));
+    const result = buildTodayQueue({
+      reviewStates: states,
+      recentlyWrong: [],
+      grammarSkills: [],
+      limits: { dailyReviewLimit: 4, dailyNewLimit: 0, dailyWritingTarget: 1, dailySpeakingTarget: 2 },
+      now: NOW,
+      practiceSignals: new Map(states.map((s, i) => [s.expressionId, { score: i, speakingGap: i % 2 === 0 }])),
+    });
+    expect(result.slots).toHaveLength(4);
+    expect(new Set(result.slots.map((s) => s.reviewStateId)).size).toBe(4);
+  });
+});

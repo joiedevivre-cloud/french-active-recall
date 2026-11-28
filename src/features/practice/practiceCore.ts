@@ -199,20 +199,83 @@ export function isDue(s: TargetStats, now: Date): boolean {
  * start answering, hint-dependent, fine in writing but weak (or untried) in
  * speaking, due for review, low mastery.
  */
-export function priorityScore(s: TargetStats, now: Date): number {
+export type PriorityReason = 'recent_wrong' | 'slow' | 'hint' | 'speaking_gap' | 'due';
+export const PRIORITY_REASON_LABEL: Record<PriorityReason, string> = {
+  recent_wrong: '최근 틀림',
+  slow: '답변 시작이 느림',
+  hint: '힌트를 자주 씀',
+  speaking_gap: '작문은 되는데 말하기가 약함',
+  due: '복습 예정',
+};
+
+export interface PriorityBreakdown {
+  score: number;
+  reasons: PriorityReason[];
+  /** writing is fine but speaking is weak or never tried -> prefer a speaking exercise */
+  speakingGap: boolean;
+}
+
+export function priorityBreakdown(s: TargetStats, now: Date): PriorityBreakdown {
   let score = 0;
-  if (isRecentlyWrong(s, now)) score += 3;
-  if (s.avgResponseStartMs !== null && s.avgResponseStartMs > 10_000) score += 1.5;
-  const total = s.writing.attempts + s.speaking.attempts;
-  if (total > 0 && s.hintCount / total > 0.3) score += 1.5;
-  if (s.writing.mastery !== null && s.writing.mastery >= 70) {
-    if (s.speaking.mastery === null) score += 1;
-    else if (s.speaking.mastery < s.writing.mastery - 25) score += 2;
+  const reasons: PriorityReason[] = [];
+  if (isRecentlyWrong(s, now)) {
+    score += 3;
+    reasons.push('recent_wrong');
   }
-  if (isDue(s, now)) score += 2;
+  if (s.avgResponseStartMs !== null && s.avgResponseStartMs > 10_000) {
+    score += 1.5;
+    reasons.push('slow');
+  }
+  const total = s.writing.attempts + s.speaking.attempts;
+  if (total > 0 && s.hintCount / total > 0.3) {
+    score += 1.5;
+    reasons.push('hint');
+  }
+  let speakingGap = false;
+  if (s.writing.mastery !== null && s.writing.mastery >= 70) {
+    if (s.speaking.mastery === null) {
+      score += 1;
+      speakingGap = true;
+    } else if (s.speaking.mastery < s.writing.mastery - 25) {
+      score += 2;
+      speakingGap = true;
+    }
+    if (speakingGap) reasons.push('speaking_gap');
+  }
+  if (isDue(s, now)) {
+    score += 2;
+    reasons.push('due');
+  }
   const m = overallMastery(s);
   score += m === null ? 0.5 : (100 - m) / 50;
-  return Math.round(score * 100) / 100;
+  return { score: Math.round(score * 100) / 100, reasons, speakingGap };
+}
+
+export function priorityScore(s: TargetStats, now: Date): number {
+  return priorityBreakdown(s, now).score;
+}
+
+/**
+ * The same priority rules rolled up per expression (the 오늘의 학습 queue is
+ * per expression, not per construction): the expression's most urgent
+ * construction sets its score; reasons and the speaking gap are unioned.
+ */
+export function expressionPrioritySignals(catalog: PracticeTargetDef[], stats: Map<string, TargetStats>, now: Date): Map<string, PriorityBreakdown> {
+  const out = new Map<string, PriorityBreakdown>();
+  for (const t of catalog) {
+    const s = stats.get(t.key);
+    if (!s) continue;
+    const b = priorityBreakdown(s, now);
+    const cur = out.get(t.expressionId);
+    if (!cur) {
+      out.set(t.expressionId, { ...b, reasons: [...b.reasons] });
+      continue;
+    }
+    cur.score = Math.max(cur.score, b.score);
+    cur.speakingGap = cur.speakingGap || b.speakingGap;
+    for (const r of b.reasons) if (!cur.reasons.includes(r)) cur.reasons.push(r);
+  }
+  return out;
 }
 
 // ---- sources --------------------------------------------------------------------
