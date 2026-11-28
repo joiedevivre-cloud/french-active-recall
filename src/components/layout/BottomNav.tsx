@@ -6,7 +6,7 @@ const ITEMS = [
   { to: '/library', label: '표현장', icon: '📚', match: ['/expression'] },
   { to: '/vocabulary', label: '단어장', icon: '🔤', match: [] as string[] },
   { to: '/review', label: '복습', icon: '🔁', match: [] as string[] },
-  { to: '/more', label: '더보기', icon: '☰', match: ['/settings', '/ai-chat', '/today', '/dashboard', '/class-mode', '/paste-save', '/ai-batch', '/sync-status', '/admin'] },
+  { to: '/more', label: '더보기', icon: '☰', match: ['/practice', '/settings', '/ai-chat', '/today', '/dashboard', '/class-mode', '/paste-save', '/ai-batch', '/sync-status', '/admin'] },
 ];
 
 export function BottomNav() {

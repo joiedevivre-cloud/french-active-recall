@@ -7,6 +7,7 @@ import ClassMode from '@/features/class-mode/ClassMode';
 import LibraryPage from '@/features/library/LibraryPage';
 import ExpressionDetailPage from '@/features/library/ExpressionDetailPage';
 import GrammarPracticePage from '@/features/library/GrammarPracticePage';
+import RandomPracticePage from '@/features/practice/RandomPracticePage';
 import VocabularyListPage from '@/features/vocabulary/VocabularyListPage';
 import VocabularyDetailPage from '@/features/vocabulary/VocabularyDetailPage';
 import MorePage from '@/features/more/MorePage';
@@ -35,6 +36,7 @@ export function AppRoutes() {
                 <Route path="/library" element={<LibraryPage />} />
                 <Route path="/expression/:id" element={<ExpressionDetailPage />} />
                 <Route path="/expression/:id/practice" element={<GrammarPracticePage />} />
+                <Route path="/practice" element={<RandomPracticePage />} />
                 <Route path="/vocabulary" element={<VocabularyListPage />} />
                 <Route path="/vocabulary/:lemmaId" element={<VocabularyDetailPage />} />
                 <Route path="/more" element={<MorePage />} />

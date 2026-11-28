@@ -69,6 +69,10 @@ export default function HomePage() {
           <div className="text-2xl">🔁</div>
           <div className="mt-1 text-sm font-medium">오늘의 학습</div>
         </Link>
+        <Link to="/practice" className="rounded-2xl border border-slate-200 p-4 text-center dark:border-slate-800">
+          <div className="text-2xl">🎲</div>
+          <div className="mt-1 text-sm font-medium">랜덤 문장 만들기</div>
+        </Link>
         <Link to="/ai-chat" className="rounded-2xl border border-slate-200 p-4 text-center dark:border-slate-800">
           <div className="text-2xl">💬</div>
           <div className="mt-1 text-sm font-medium">AI 대화 시작</div>
