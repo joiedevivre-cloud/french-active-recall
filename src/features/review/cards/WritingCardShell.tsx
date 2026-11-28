@@ -4,6 +4,7 @@ import { scheduleReview } from '@/lib/fsrs';
 import { confirmReviewGrade } from '@/features/review/confirmReviewGrade';
 import { correctAnswer, type WritingMode } from '@/features/today/writingPracticeClient';
 import { RatingButtons } from '@/features/review/cards/RatingButtons';
+import { FollowupPanel } from '@/features/review/followup/FollowupPanel';
 
 export interface WritingCardShellProps {
   promptHeader: ReactNode;
@@ -128,6 +129,16 @@ export function WritingCardShell({
           )}
 
           {correction.naturalness_notes_ko && <p className="text-xs text-slate-400">{correction.naturalness_notes_ko}</p>}
+
+          {/* Questions are additive only: the correction above and the grade below are untouched by them. */}
+          <FollowupPanel
+            expressionId={expressionId}
+            exerciseId={exerciseId}
+            mode={mode}
+            userAnswerFr={answer}
+            correction={correction}
+            targetGrammar={targetGrammar ?? null}
+          />
 
           <RatingButtons onRate={handleRate} suggestedRating={suggestedRating} />
         </div>

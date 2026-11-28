@@ -481,6 +481,16 @@ Editor(또는 `supabase db push`)에서 직접 실행한다 — 자동으로 적
     - `ai_usage_log.feature`에 `prompt_admin` 추가
     - 데이터 삭제 없음
 
+20. `0020_review_followup.sql` — 복습 카드 "AI에게 질문하기":
+    - 신규 `review_followup_threads`(카드 시도별 대화, 문제/답변/채점 컨텍스트) /
+      `review_followup_messages`(질문·답변, 답변은 구조화 JSON). 본인 select만 허용,
+      쓰기는 `writing-practice` 함수(service role)만
+    - `expressions.origin_expression_id`, `expressions.study_meta` 추가(답변에서 골라 저장한
+      문장의 원본 카드/구문/문법 태그/유사 표현/사용 상황)
+    - `source_type`에 `ai_followup` 추가, `ai_rate_limits.daily_followup_questions`(기본 60)
+    - 데이터 삭제 없음. **프론트 배포(main push)와 `writing-practice` 배포 전에 실행** —
+      표현 상세 화면이 새 컬럼을 조회하므로 순서가 바뀌면 상세 화면이 오류남
+
 ## Edge Function 배포
 
 ```bash

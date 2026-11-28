@@ -14,6 +14,7 @@ import {
 import { applyAnalysisResult, markAnalyzing } from '@/features/ai-batch/applyAnalysisResult';
 import { effectiveAnalysisState } from '@/features/ai-batch/staleAnalysis';
 import { analyzeLemmaBatch } from '@/features/vocabulary/lemmaClient';
+import { FollowupHistory, StudyMetaCard, type StudyMetaView } from '@/features/review/followup/FollowupHistory';
 import {
   complementLabelFr,
   complementLabelKo,
@@ -58,6 +59,8 @@ interface ExpressionDetailRow {
   analysis_requested_at: string | null;
   analyzed_at: string | null;
   detailed_analysis: DetailedAnalysisData | null;
+  origin_expression_id: string | null;
+  study_meta: StudyMetaView | null;
 }
 
 function speak(text: string) {
@@ -88,7 +91,7 @@ export default function ExpressionDetailPage() {
       const { data, error } = await supabase
         .from('expressions')
         .select(
-          'id, expression_fr, meaning_ko, corrected_fr, cefr_level, source_type, source_label, is_favorite, ai_analysis_status, analysis_requested_at, analyzed_at, detailed_analysis'
+          'id, expression_fr, meaning_ko, corrected_fr, cefr_level, source_type, source_label, is_favorite, ai_analysis_status, analysis_requested_at, analyzed_at, detailed_analysis, origin_expression_id, study_meta'
         )
         .eq('id', id!)
         .eq('user_id', user!.id)
@@ -192,6 +195,10 @@ export default function ExpressionDetailPage() {
       <p className="text-xs text-slate-400">
         출처: {expr.source_label ?? expr.source_type} · 마지막 AI 분석: {expr.analyzed_at ? new Date(expr.analyzed_at).toLocaleString('ko-KR') : '없음'}
       </p>
+
+      {expr.study_meta && (
+        <StudyMetaCard sentenceFr={expr.expression_fr} meaningKo={expr.meaning_ko} meta={expr.study_meta} originExpressionId={expr.origin_expression_id} />
+      )}
 
       {/* 단어장: 발음 + 쓰임 + 문법 설명 (detailed_analysis와는 완전히 별도 테이블/캐시) */}
       <section className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
@@ -418,6 +425,9 @@ export default function ExpressionDetailPage() {
           )}
         </>
       )}
+
+      {/* 복습 카드에서 나눈 AI 질문/답변 -- 화면을 떠나도 여기서 다시 볼 수 있음 */}
+      <FollowupHistory expressionId={expr.id} />
     </div>
   );
 }

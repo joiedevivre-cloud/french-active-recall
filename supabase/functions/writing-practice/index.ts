@@ -17,6 +17,17 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { pickCachedExercise, shouldSkipGeneration, sanitizeGrammarTags, suggestRatingFromCorrection } from '../_shared/writingPractice.ts';
+import {
+  FOLLOWUP_MAX_OUTPUT_TOKENS,
+  FOLLOWUP_RESULT_SCHEMA,
+  FOLLOWUP_SYSTEM_PROMPT,
+  MAX_HISTORY_TURNS,
+  answerToHistoryText,
+  buildFollowupUserPayload,
+  sanitizeFollowupAnswer,
+  type FollowupContext,
+  type FollowupTurn,
+} from '../_shared/reviewFollowup.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -104,6 +115,7 @@ Deno.serve(async (req) => {
   try {
     if (body.action === 'generate') return await handleGenerate(admin, userId, body);
     if (body.action === 'correct') return await handleCorrect(admin, userId, body);
+    if (body.action === 'followup') return await handleFollowup(admin, userId, body);
     return jsonResponse({ error: 'unknown_action' }, 400);
   } catch (err) {
     console.error('[writing-practice] unhandled error', err instanceof Error ? err.stack ?? err.message : err);
@@ -247,8 +259,23 @@ async function handleCorrect(admin: ReturnType<typeof createClient>, userId: str
     if (!OPENAI_API_KEY) return jsonResponse({ error: 'openai_key_not_configured' }, 500);
     const model = limits.allowed_models?.[0] ?? 'gpt-4o-mini';
 
-    const systemPrompt = `You correct a Korean-speaking French learner's (B1~B2) written answer to a practice exercise. Evaluate ONLY what is given -- never fabricate facts about the learner. Multiple different phrasings can be equally correct; NEVER grade by exact string match against any single "expected" sentence. If the answer already conveys the meaning correctly and naturally, set corrected_fr to null -- do not force an unnecessary correction. explanation_ko is a short Korean explanation of the most important issue (or why it's already good); name grammar concepts with standard French terms (subjonctif, infinitif, groupe nominal (GN), proposition subordonnée, accord du participe passé...), explain in Korean. grammar_error_tags: short snake_case-ish tags for grammar points that need more practice (e.g. "subjonctif", "penser_a_de"), empty array if none.${targetGrammar ? ` Target grammar for this exercise: ${targetGrammar} -- set target_grammar_used accordingly.` : ' There is no specific target grammar for this exercise -- set target_grammar_used to null.'}`;
-    const userPrompt = JSON.stringify({ learner_answer_fr: userAnswerFr });
+    // Give the grader the actual exercise (saved expression + Korean prompt),
+    // not just the bare answer -- without it, role explanations (subject vs
+    // COI...) were guessed and often wrong.
+    const { data: exprRow } = await admin.from('expressions').select('expression_fr').eq('id', expressionId).eq('user_id', userId).maybeSingle();
+    let exercisePromptKo: string | null = null;
+    if (exerciseId) {
+      const { data: ex } = await admin.from('writing_exercises').select('prompt_ko').eq('id', exerciseId).eq('user_id', userId).maybeSingle();
+      exercisePromptKo = ex?.prompt_ko ?? null;
+    }
+
+    const systemPrompt = `You correct a Korean-speaking French learner's (B1~B2) written answer to a practice exercise. Evaluate ONLY what is given -- never fabricate facts about the learner. Multiple different phrasings can be equally correct; NEVER grade by exact string match against any single "expected" sentence. If the answer already conveys the meaning correctly and naturally, set corrected_fr to null -- do not force an unnecessary correction. explanation_ko is a short Korean explanation of the most important issue (or why it's already good); name grammar concepts with standard French terms (subjonctif, infinitif, groupe nominal (GN), proposition subordonnée, accord du participe passé...), explain in Korean. Identify syntactic roles precisely (Sujet, Verbe, COD, COI, complément prépositionnel, complément circonstanciel): e.g. in "se confier à quelqu'un", "à quelqu'un" is a COI, never the subject. When a slot requires a person, say that any noun phrase or pronoun denoting a person works (mon amie, ma sœur, lui...) -- never say a specific person's name is required. grammar_error_tags: short snake_case-ish tags for grammar points that need more practice (e.g. "subjonctif", "penser_a_de"), empty array if none.${targetGrammar ? ` Target grammar for this exercise: ${targetGrammar} -- set target_grammar_used accordingly.` : ' There is no specific target grammar for this exercise -- set target_grammar_used to null.'}`;
+    const userPrompt = JSON.stringify({
+      saved_expression_fr: exprRow?.expression_fr ?? null,
+      exercise_prompt_ko: exercisePromptKo,
+      target_grammar: targetGrammar,
+      learner_answer_fr: userAnswerFr,
+    });
 
     const completion = await callOpenAI(systemPrompt, userPrompt, model, CORRECT_RESULT_SCHEMA, 'writing_correction', CORRECT_MAX_OUTPUT_TOKENS);
     const result = completion.result;
@@ -280,6 +307,158 @@ async function handleCorrect(admin: ReturnType<typeof createClient>, userId: str
     const message = String(err);
     const isTruncation = message.includes('output_truncated');
     console.error('[writing-practice] correct_failed', err instanceof Error ? err.stack ?? err.message : err);
+    return jsonResponse({ error: isTruncation ? 'output_truncated' : 'openai_call_failed', message }, 502);
+  } finally {
+    await admin.from('ai_active_requests').delete().eq('user_id', userId);
+  }
+}
+
+// "AI에게 질문하기" on a graded writing card. Never touches review_states /
+// review_attempts / grammar_skills: asking a question can't change the
+// grade or complete the card. One thread per card attempt (client-generated
+// id); the server rebuilds the context from the DB wherever it can
+// (expression, exercise prompt, earlier turns) and stores both turns only
+// after the AI call succeeds, so a failed call leaves nothing half-saved.
+async function handleFollowup(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+  const threadId = typeof body.threadId === 'string' ? body.threadId : '';
+  const expressionId = typeof body.expressionId === 'string' ? body.expressionId : '';
+  const exerciseId = typeof body.exerciseId === 'string' && body.exerciseId ? body.exerciseId : null;
+  const mode = typeof body.mode === 'string' ? body.mode : null;
+  const question = typeof body.question === 'string' ? body.question.trim() : '';
+  const clientCtx = (body.context && typeof body.context === 'object' ? body.context : {}) as Record<string, unknown>;
+
+  if (!/^[0-9a-f-]{36}$/i.test(threadId) || !expressionId || !question) return jsonResponse({ error: 'missing_or_invalid_fields' }, 400);
+
+  const { data: limits } = await admin.from('ai_rate_limits').select('*').eq('user_id', userId).single();
+  if (!limits) return jsonResponse({ error: 'rate_limits_not_provisioned' }, 500);
+  if (question.length > limits.max_input_chars) return jsonResponse({ error: 'input_too_long' }, 400);
+
+  const { data: expr } = await admin
+    .from('expressions')
+    .select('id, expression_fr, meaning_ko, original_context, detailed_analysis')
+    .eq('id', expressionId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (!expr) return jsonResponse({ error: 'expression_not_found' }, 404);
+
+  const startOfDay = new Date();
+  startOfDay.setUTCHours(0, 0, 0, 0);
+  const { count: todayCount } = await admin
+    .from('review_followup_messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .eq('role', 'user')
+    .gte('created_at', startOfDay.toISOString());
+  if ((todayCount ?? 0) >= (limits.daily_followup_questions ?? 60)) return jsonResponse({ error: 'daily_limit_exceeded' }, 429);
+
+  // Create the thread on the first question (idempotent on the client id),
+  // then re-read it scoped to this user + expression: a thread id that
+  // belongs to someone else or to another card is rejected, never appended to.
+  const { data: existing } = await admin.from('review_followup_threads').select('id').eq('id', threadId).maybeSingle();
+  if (!existing) {
+    let promptKo: string | null = null;
+    let targetGrammar: string | null = typeof clientCtx.targetGrammar === 'string' ? clientCtx.targetGrammar : null;
+    if (exerciseId) {
+      const { data: ex } = await admin.from('writing_exercises').select('prompt_ko, prompt_fr_pattern').eq('id', exerciseId).eq('user_id', userId).maybeSingle();
+      promptKo = ex?.prompt_ko ?? null;
+      targetGrammar = targetGrammar ?? ex?.prompt_fr_pattern ?? null;
+    }
+    const context = {
+      prompt_ko: promptKo,
+      target_grammar: targetGrammar,
+      user_answer_fr: typeof clientCtx.userAnswerFr === 'string' ? clientCtx.userAnswerFr.slice(0, 2000) : null,
+      correction: clientCtx.correction && typeof clientCtx.correction === 'object' ? clientCtx.correction : null,
+    };
+    const { error: createError } = await admin
+      .from('review_followup_threads')
+      .upsert({ id: threadId, user_id: userId, expression_id: expressionId, exercise_id: exerciseId, mode, context }, { onConflict: 'id', ignoreDuplicates: true });
+    if (createError) return jsonResponse({ error: 'thread_create_failed', message: createError.message }, 500);
+  }
+  const { data: thread } = await admin
+    .from('review_followup_threads')
+    .select('id, context')
+    .eq('id', threadId)
+    .eq('user_id', userId)
+    .eq('expression_id', expressionId)
+    .maybeSingle();
+  if (!thread) return jsonResponse({ error: 'thread_mismatch' }, 409);
+
+  const { data: priorRows } = await admin
+    .from('review_followup_messages')
+    .select('role, content')
+    .eq('thread_id', threadId)
+    .order('created_at', { ascending: true });
+  const history: FollowupTurn[] = ((priorRows ?? []) as FollowupTurn[]).slice(-MAX_HISTORY_TURNS * 2);
+
+  // deno-lint-ignore no-explicit-any
+  const tctx = (thread.context ?? {}) as Record<string, any>;
+  // deno-lint-ignore no-explicit-any
+  const analysis = (expr.detailed_analysis ?? {}) as Record<string, any>;
+  const correction = tctx.correction ?? null;
+  const ctx: FollowupContext = {
+    expression_fr: expr.expression_fr,
+    expression_meaning_ko: expr.meaning_ko,
+    core_pattern: analysis.core_pattern?.pattern ?? null,
+    original_context: expr.original_context,
+    target_grammar: tctx.target_grammar ?? null,
+    prompt_ko: tctx.prompt_ko ?? null,
+    user_answer_fr: tctx.user_answer_fr ?? null,
+    model_answer_fr: correction?.corrected_fr ?? null,
+    correction_summary: correction
+      ? {
+          meaning_ok: correction.meaning_ok,
+          explanation_ko: correction.explanation_ko,
+          errors: [...(correction.grammar_errors ?? []), ...(correction.vocab_preposition_errors ?? []), ...(correction.tense_conjugation_errors ?? [])],
+          naturalness_notes_ko: correction.naturalness_notes_ko ?? null,
+        }
+      : null,
+  };
+
+  const gate = await checkBudgetAndLock(admin, userId);
+  if (gate.error) return gate.error;
+
+  try {
+    if (!OPENAI_API_KEY) return jsonResponse({ error: 'openai_key_not_configured' }, 500);
+    const model = limits.allowed_models?.[0] ?? 'gpt-4o-mini';
+    const completion = await callOpenAI(
+      FOLLOWUP_SYSTEM_PROMPT,
+      buildFollowupUserPayload(ctx, history, question),
+      model,
+      FOLLOWUP_RESULT_SCHEMA,
+      'review_followup_answer',
+      FOLLOWUP_MAX_OUTPUT_TOKENS
+    );
+    const answer = sanitizeFollowupAnswer(completion.result);
+
+    const now = Date.now();
+    const { data: inserted, error: msgError } = await admin
+      .from('review_followup_messages')
+      .insert([
+        { thread_id: threadId, user_id: userId, role: 'user', content: question, created_at: new Date(now).toISOString() },
+        {
+          thread_id: threadId,
+          user_id: userId,
+          role: 'assistant',
+          content: answerToHistoryText(answer),
+          payload: answer,
+          model,
+          created_at: new Date(now + 1).toISOString(),
+        },
+      ])
+      .select('id, role');
+    if (msgError) throw new Error(`followup_message_insert_failed: ${msgError.message}`);
+    await admin.from('review_followup_threads').update({ mode }).eq('id', threadId);
+
+    const pricing = MODEL_PRICING_PER_1M_TOKENS[model] ?? MODEL_PRICING_PER_1M_TOKENS['gpt-4o-mini'];
+    const cost = (completion.inputTokens / 1_000_000) * pricing.input + (completion.outputTokens / 1_000_000) * pricing.output;
+    await admin.rpc('increment_ai_usage', { p_user_id: userId, p_cost_usd: cost, p_conversation_turns: 1 });
+
+    const assistantRow = ((inserted ?? []) as { id: string; role: string }[]).find((r) => r.role === 'assistant');
+    return jsonResponse({ ok: true, threadId, messageId: assistantRow?.id ?? null, answer });
+  } catch (err) {
+    const message = String(err);
+    const isTruncation = message.includes('output_truncated');
+    console.error('[writing-practice] followup_failed', err instanceof Error ? err.stack ?? err.message : err);
     return jsonResponse({ error: isTruncation ? 'output_truncated' : 'openai_call_failed', message }, 502);
   } finally {
     await admin.from('ai_active_requests').delete().eq('user_id', userId);

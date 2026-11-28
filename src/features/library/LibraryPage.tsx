@@ -22,6 +22,7 @@ const SOURCE_TYPE_LABELS: Record<string, string> = {
   import: '가져오기',
   import_anki: 'Anki',
   b2_700: 'B2 700문장',
+  ai_followup: 'AI 질문',
 };
 
 interface ExpressionRow {
