@@ -13,7 +13,9 @@ import { CorrectionView } from '@/features/review/cards/CorrectionView';
 import { FollowupPanel } from '@/features/review/followup/FollowupPanel';
 import { SpeechAnswerInput, type SpeechCapture } from './SpeechAnswerInput';
 import { HintPanel } from './HintPanel';
+import { ListenShadowPanel, type ListenCounts } from './ListenShadowPanel';
 import {
+  EMPTY_SPEAKING_COUNTS,
   buildHintStages,
   openedHintStages,
   fluencyLabel,
@@ -23,6 +25,7 @@ import {
   wordsPerMinute,
   type Niveau,
   type PendingAnswer,
+  type SpeakingCounts,
   type SessionItem,
 } from './practiceCore';
 import type { SessionTarget } from './practiceData';
@@ -104,7 +107,12 @@ export function SessionItemCard({
   const [generating, setGenerating] = useState(false);
   const [answer, setAnswer] = useState(() => item.pending?.answer ?? readDraft(item.id));
   const [hintLevel, setHintLevel] = useState(item.pending?.hintLevel ?? 0);
-  const [reRecordCount, setReRecordCount] = useState(item.pending?.reRecordCount ?? 0);
+  // 듣기/따라 말하기/녹음/전사 counts for the 학습 기록 (restored with the pending answer)
+  const [counts, setCounts] = useState<SpeakingCounts>(
+    () => item.pending?.counts ?? { ...EMPTY_SPEAKING_COUNTS, reRecords: item.pending?.reRecordCount ?? 0 }
+  );
+  const bump = (k: keyof SpeakingCounts) => setCounts((c) => ({ ...c, [k]: c[k] + 1 }));
+  const [listenOpen, setListenOpen] = useState(false);
   const [shownAt, setShownAt] = useState<number | null>(null);
   const [startedMs, setStartedMs] = useState<number | null>(item.pending?.responseStartMs ?? null);
   const [now, setNow] = useState(Date.now());
@@ -240,13 +248,13 @@ export function SessionItemCard({
     setSuggested(out.aiSuggestedRating ?? null);
     setPendingSpeech(sp);
     await onPersist({
-      pending: { answer, correction: out.correction, suggestedRating: out.aiSuggestedRating ?? null, speech: sp, responseStartMs: startedMs, hintLevel, reRecordCount },
+      pending: { answer, correction: out.correction, suggestedRating: out.aiSuggestedRating ?? null, speech: sp, responseStartMs: startedMs, hintLevel, reRecordCount: counts.reRecords, counts },
     });
   }
 
   async function reRecord() {
     // 재녹음 및 재평가: same exercise, new answer; the grade is still given only once
-    setReRecordCount((n) => n + 1);
+    bump('reRecords');
     setCorrection(null);
     setSuggested(null);
     setSpeech(null);
@@ -297,11 +305,17 @@ export function SessionItemCard({
           hint_used: hintLevel > 0,
           hint_level: hintLevel,
           hint_stages: openedHintStages(hintLevel),
-          rerecord_count: item.mode === 'speaking' ? reRecordCount : null,
+          rerecord_count: item.mode === 'speaking' ? counts.reRecords : null,
+          record_count: item.mode === 'speaking' ? counts.recordings : null,
+          transcribe_count: item.mode === 'speaking' ? counts.transcribes : null,
+          listening:
+            item.mode === 'speaking'
+              ? { sentence_count: counts.sentenceListens, word_count: counts.wordListens, shadow_count: counts.shadows }
+              : null,
           input_method: item.mode === 'speaking' ? (pendingSpeech?.transcriptRaw ? (pendingSpeech.edited ? 'voice_edited' : 'voice') : 'typed') : 'typed',
           response_start_ms: startedMs,
           timer_sec: timerSec,
-          speech: pendingSpeech ? { transcript_raw: pendingSpeech.transcriptRaw, edited: pendingSpeech.edited, duration_ms: pendingSpeech.durationMs, wpm } : null,
+          speech: pendingSpeech ? { transcript_raw: pendingSpeech.transcriptRaw, final_text: answer, edited: pendingSpeech.edited, duration_ms: pendingSpeech.durationMs, wpm } : null,
           model_answer_fr: exercise.modelAnswerFr ?? null,
           question_fr: exercise.questionFr ?? null,
           prompt_ko: exercise.promptKo,
@@ -355,6 +369,16 @@ export function SessionItemCard({
       </div>
     );
   }
+
+  function countListen(kind: keyof ListenCounts) {
+    bump(kind === 'sentence' ? 'sentenceListens' : kind === 'word' ? 'wordListens' : 'shadows');
+  }
+  const listenSentences = [
+    ...(exercise.modelAnswerFr ? [{ key: 'model', label: '모범 답안', fr: exercise.modelAnswerFr, ko: exercise.promptKo }] : []),
+    ...(correction?.corrected_fr && correction.corrected_fr.trim() !== (exercise.modelAnswerFr ?? '').trim()
+      ? [{ key: 'corrected', label: '내 문장 교정본', fr: correction.corrected_fr, ko: null }]
+      : []),
+  ];
 
   const measured: { label: string; value: string }[] = [];
   const rs = responseStartLabel(startedMs, timerSec);
@@ -423,6 +447,23 @@ export function SessionItemCard({
         </p>
       )}
 
+      {!correction && item.mode === 'speaking' && exercise.modelAnswerFr && (
+        listenOpen ? (
+          <ListenShadowPanel sentences={[{ key: 'model', label: '예시 문장', fr: exercise.modelAnswerFr, ko: exercise.promptKo }]} onCount={countListen} />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setListenOpen(true);
+              setHintLevel((h) => Math.max(h, 3)); // hearing the example = seeing the answer
+            }}
+            className="rounded-full border border-indigo-200 py-2.5 text-sm text-indigo-700 dark:border-indigo-900 dark:text-indigo-300"
+          >
+            🎧 예시 문장 듣기 · 따라 말하기 <span className="text-xs text-slate-400">(답이 공개돼요 — 힌트 3단계로 기록)</span>
+          </button>
+        )
+      )}
+
       {!correction && (
         <div className="flex flex-col gap-3">
           {item.mode === 'speaking' ? (
@@ -431,8 +472,12 @@ export function SessionItemCard({
               onChange={(v) => changeAnswer(v)}
               onStart={markStarted}
               onCapture={(c) => setSpeech(c)}
-              onReRecord={() => setReRecordCount((n) => n + 1)}
-              context={{ expressionFr: target.expressionFr, pattern: exercise.promptFrPattern ?? target.pattern }}
+              onRecorded={(isReRecord) => {
+                bump('recordings');
+                if (isReRecord) bump('reRecords');
+              }}
+              onTranscribeRequested={() => bump('transcribes')}
+              context={{ expressionFr: target.expressionFr }}
             />
           ) : (
             <textarea
@@ -459,7 +504,9 @@ export function SessionItemCard({
         <div className="flex flex-col gap-3">
           <CorrectionView answer={answer} correction={correction} modelAnswerFr={exercise.modelAnswerFr} measured={measured} onSpeakModel={speakFrench} />
 
-          {exercise.modelAnswerFr && (
+          {item.mode === 'speaking' && listenSentences.length > 0 && <ListenShadowPanel sentences={listenSentences} onCount={countListen} />}
+
+          {item.mode === 'writing' && exercise.modelAnswerFr && (
             <div className="flex gap-2">
               <button onClick={() => speakFrench(exercise.modelAnswerFr!)} className="flex-1 rounded-full border border-slate-300 py-2 text-sm dark:border-slate-700">
                 🔊 모범 답안 듣기

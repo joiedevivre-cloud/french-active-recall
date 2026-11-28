@@ -19,6 +19,10 @@ export interface WritingCardShellProps {
   /** Renders the answer-input control (textarea, or a mic+textarea for speaking). Receives the current value + setter. */
   renderInput: (value: string, setValue: (v: string) => void) => ReactNode;
   onComplete: () => void;
+  /** extra UI under the correction (e.g. 듣기 · 따라 말하기 for speaking) */
+  renderAfterCorrection?: (correctedFr: string | null, answer: string) => ReactNode;
+  /** extra fields for the attempt's practice_meta (read at grading time) */
+  getPracticeMeta?: () => Record<string, unknown> | null;
 }
 
 /**
@@ -40,6 +44,8 @@ export function WritingCardShell({
   targetGrammar,
   renderInput,
   onComplete,
+  renderAfterCorrection,
+  getPracticeMeta,
 }: WritingCardShellProps) {
   const [answer, setAnswer] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -78,6 +84,7 @@ export function WritingCardShell({
       aiSuggestedRating: suggestedRating,
       aiFeedback: correction as unknown as Record<string, unknown>,
       grammarTags: [...new Set([...grammarTags, ...(correction?.grammar_error_tags ?? [])])],
+      ...(getPracticeMeta?.() ? { practiceMeta: getPracticeMeta()! } : {}),
     });
     setGrading(false);
     onComplete();
@@ -108,6 +115,7 @@ export function WritingCardShell({
       {correction && (
         <div className="flex flex-col gap-3">
           <CorrectionView answer={answer} correction={correction} />
+          {renderAfterCorrection?.(correction.corrected_fr ?? null, answer)}
 
           {/* Questions are additive only: the correction above and the grade below are untouched by them. */}
           <FollowupPanel

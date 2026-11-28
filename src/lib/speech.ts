@@ -49,3 +49,118 @@ export function speakFrenchLoop(text: string, onStateChange?: (playing: boolean)
     },
   };
 }
+
+// ---- 듣기 · 따라 말하기 (accent / speed / repeat) -------------------------------
+
+export type FrenchAccent = 'fr-FR' | 'fr-CA';
+export const TTS_RATES = [0.7, 0.85, 1] as const;
+export type TtsRate = (typeof TTS_RATES)[number];
+/** 0 = 무한 반복 */
+export const TTS_REPEATS = [1, 3, 6, 0] as const;
+export type TtsRepeat = (typeof TTS_REPEATS)[number];
+
+interface VoiceLike {
+  lang: string;
+  name: string;
+  localService?: boolean;
+}
+
+function normLang(l: string): string {
+  return l.replace('_', '-').toLowerCase();
+}
+
+/**
+ * Best installed voice for the accent. Among same-accent voices, prefer the
+ * natural-sounding ones (Android/Chrome "Google", "Natural", "Neural",
+ * "Online", "Premium", "Enhanced") over compact/eSpeak voices. When the
+ * device has no voice of that accent, fall back to any French voice and say
+ * so (matched=false) -- never pretend it is Canadian French.
+ */
+export function pickFrenchVoice<V extends VoiceLike>(voices: readonly V[], accent: FrenchAccent): { voice: V | null; matched: boolean } {
+  const quality = (v: V) => (/(natural|neural|online|premium|enhanced|google|wavenet)/i.test(v.name) ? 2 : 0) + (/(compact|espeak)/i.test(v.name) ? -2 : 0);
+  const best = (list: V[]) => [...list].sort((a, b) => quality(b) - quality(a))[0] ?? null;
+  const exact = voices.filter((v) => normLang(v.lang) === accent.toLowerCase());
+  if (exact.length) return { voice: best(exact), matched: true };
+  const french = voices.filter((v) => normLang(v.lang).startsWith('fr'));
+  const preferred = french.filter((v) => normLang(v.lang) === (accent === 'fr-CA' ? 'fr-fr' : 'fr-ca'));
+  return { voice: best(preferred.length ? preferred : french), matched: false };
+}
+
+/** Voices load asynchronously on Chrome/Android: wait briefly for them. */
+export function loadVoices(timeoutMs = 1200): Promise<SpeechSynthesisVoice[]> {
+  if (typeof window === 'undefined' || !window.speechSynthesis) return Promise.resolve([]);
+  const now = window.speechSynthesis.getVoices();
+  if (now.length) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', done);
+      resolve(window.speechSynthesis.getVoices());
+    };
+    window.speechSynthesis.addEventListener?.('voiceschanged', done);
+    window.setTimeout(done, timeoutMs);
+  });
+}
+
+export interface PlaybackHandle {
+  stop: () => void;
+}
+
+/**
+ * Speaks `text` `repeat` times (0 = until stop()), with a short gap between
+ * repetitions. onEach(i) fires as repetition i (1-based) starts -- used for
+ * the 듣기 횟수 record. onDone fires once at the natural end OR on stop.
+ */
+export function playFrench(
+  text: string,
+  opts: { accent: FrenchAccent; rate: number; repeat: number; gapMs?: number; onEach?: (i: number) => void; onDone?: (completed: boolean) => void }
+): PlaybackHandle {
+  const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
+  if (!synth || !text.trim()) {
+    opts.onDone?.(false);
+    return { stop: () => {} };
+  }
+  let stopped = false;
+  let finished = false;
+  let count = 0;
+  let timer: number | null = null;
+  const finish = (completed: boolean) => {
+    if (finished) return;
+    finished = true;
+    opts.onDone?.(completed);
+  };
+  void loadVoices().then((voices) => {
+    if (stopped) return;
+    const { voice } = pickFrenchVoice(voices, opts.accent);
+    const playOnce = () => {
+      if (stopped) return;
+      count += 1;
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = voice ?? null;
+      u.lang = voice?.lang ?? opts.accent;
+      u.rate = opts.rate;
+      u.onend = () => {
+        if (stopped) return;
+        if (opts.repeat === 0 || count < opts.repeat) timer = window.setTimeout(playOnce, opts.gapMs ?? 800);
+        else finish(true);
+      };
+      u.onerror = (e) => {
+        if (stopped || (e as SpeechSynthesisErrorEvent).error === 'interrupted' || (e as SpeechSynthesisErrorEvent).error === 'canceled') return;
+        finish(false);
+      };
+      opts.onEach?.(count);
+      synth.speak(u);
+    };
+    synth.cancel();
+    // Android Chrome drops an utterance queued in the same tick as cancel()
+    timer = window.setTimeout(playOnce, 60);
+  });
+  return {
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
+      synth.cancel();
+      finish(false);
+    },
+  };
+}

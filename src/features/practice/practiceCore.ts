@@ -349,7 +349,26 @@ export interface PendingAnswer {
   hintLevel: number;
   /** 재녹음 count for this item (optional: older saved sessions lack it) */
   reRecordCount?: number;
+  /** 말하기 연습 counts (optional: older saved sessions lack it) */
+  counts?: SpeakingCounts;
 }
+
+/** Per-item speaking practice counts saved to the 학습 기록. */
+export interface SpeakingCounts {
+  /** example-sentence repetitions played (each repeat counts) */
+  sentenceListens: number;
+  /** single words tapped and played */
+  wordListens: number;
+  /** shadowing takes recorded */
+  shadows: number;
+  /** answer recordings made (first + re-records) */
+  recordings: number;
+  reRecords: number;
+  /** AI transcription calls actually made */
+  transcribes: number;
+}
+
+export const EMPTY_SPEAKING_COUNTS: SpeakingCounts = { sentenceListens: 0, wordListens: 0, shadows: 0, recordings: 0, reRecords: 0, transcribes: 0 };
 
 export interface SessionItem {
   id: string;

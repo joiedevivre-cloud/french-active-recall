@@ -11,11 +11,12 @@ describe('transcribe helpers', () => {
     expect(audioExtension(undefined)).toBeNull();
   });
 
-  it('asks for words as spoken and names the practiced expression', () => {
-    const p = buildTranscribePrompt({ expressionFr: 'lutter contre le stress', pattern: 'lutter contre + GN' });
-    expect(p).toContain('sans corriger');
-    expect(p).toContain('lutter contre le stress ; lutter contre + GN');
-    expect(buildTranscribePrompt({})).not.toContain('Expression travaillée');
+  it('asks for words as spoken (faults kept) and only names the saved expression', () => {
+    const p = buildTranscribePrompt({ expressionFr: 'lutter contre le stress' });
+    expect(p).toContain('y compris les fautes');
+    expect(p).toContain('ne rien corriger');
+    expect(p).toContain('Vocabulaire possible : lutter contre le stress.');
+    expect(buildTranscribePrompt({})).not.toContain('Vocabulaire');
   });
 
   it('treats empty / punctuation-only output as no speech', () => {
@@ -29,6 +30,6 @@ describe('transcribe helpers', () => {
     expect(base64ByteLength(btoa('abcd'))).toBe(4);
     expect(base64ByteLength(btoa('abcde'))).toBe(5);
     expect(base64ByteLength('')).toBe(0);
-    expect(transcribeCostUsd(60)).toBeCloseTo(0.003);
+    expect(transcribeCostUsd(60)).toBeCloseTo(0.006);
   });
 });

@@ -701,13 +701,8 @@ async function handleTranscribe(admin: ReturnType<typeof createClient>, userId: 
     form.append('model', TRANSCRIBE_MODEL);
     form.append('language', 'fr');
     form.append('response_format', 'json');
-    form.append(
-      'prompt',
-      buildTranscribePrompt({
-        expressionFr: typeof body.expressionFr === 'string' ? body.expressionFr : null,
-        pattern: typeof body.pattern === 'string' ? body.pattern : null,
-      })
-    );
+    form.append('temperature', '0');
+    form.append('prompt', buildTranscribePrompt({ expressionFr: typeof body.expressionFr === 'string' ? body.expressionFr : null }));
     const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },

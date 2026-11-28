@@ -8,9 +8,12 @@
 // silence, so the recording plays back fine while the transcript stays
 // empty. Recording first and transcribing the finished file avoids that.
 
-export const TRANSCRIBE_MODEL = 'gpt-4o-mini-transcribe';
+// gpt-4o-transcribe: noticeably better than the -mini variant and whisper-1
+// on accented / learner French and short utterances; still cheap because a
+// call only happens when the learner taps "AI 음성 전사하기".
+export const TRANSCRIBE_MODEL = 'gpt-4o-transcribe';
 /** USD per audio minute */
-export const TRANSCRIBE_PRICE_PER_MINUTE = 0.003;
+export const TRANSCRIBE_PRICE_PER_MINUTE = 0.006;
 /** ~3 min of opus/aac at typical mobile bitrates; answers are one sentence */
 export const MAX_AUDIO_BYTES = 4_000_000;
 export const MAX_AUDIO_SECONDS = 180;
@@ -29,14 +32,18 @@ export function audioExtension(mime: string | null | undefined): string | null {
 }
 
 /**
- * Vocabulary prompt for the transcriber: names the expression the learner is
- * practicing so it is spelled right, and asks for the words as spoken (no
- * correction) -- grammar mistakes must reach the grader untouched.
+ * Prompt for the transcriber. Asks for the words exactly as spoken (no
+ * correction): grammar mistakes must reach the grader untouched. Only the
+ * saved expression is named, as spelling help -- never the model answer or
+ * a target sentence, which would bias the output toward the "right" answer.
  */
-export function buildTranscribePrompt(input: { expressionFr?: string | null; pattern?: string | null }): string {
-  const parts = ['Réponse orale d’un apprenant de français (Québec / France). Transcrire exactement les mots prononcés, sans corriger les fautes.'];
-  const vocab = [input.expressionFr, input.pattern].map((s) => (s ?? '').trim()).filter(Boolean);
-  if (vocab.length) parts.push(`Expression travaillée : ${[...new Set(vocab)].join(' ; ')}.`);
+export function buildTranscribePrompt(input: { expressionFr?: string | null }): string {
+  const parts = [
+    'Réponse orale d’un apprenant de français (accent non natif, Québec / France).',
+    'Transcrire exactement les mots prononcés, y compris les fautes, hésitations et répétitions ; ne rien corriger, ne rien compléter.',
+  ];
+  const expr = (input.expressionFr ?? '').trim();
+  if (expr) parts.push(`Vocabulaire possible : ${expr}.`);
   return parts.join(' ').slice(0, 600);
 }
 

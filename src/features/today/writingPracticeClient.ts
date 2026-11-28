@@ -127,7 +127,6 @@ export async function transcribeAudio(input: {
   audio: Blob;
   durationMs: number | null;
   expressionFr?: string | null;
-  pattern?: string | null;
 }): Promise<TranscribeOutcome> {
   try {
     const audioBase64 = await blobToBase64(input.audio);
@@ -138,7 +137,6 @@ export async function transcribeAudio(input: {
         mimeType: input.audio.type || 'audio/webm',
         durationMs: input.durationMs,
         expressionFr: input.expressionFr ?? null,
-        pattern: input.pattern ?? null,
       },
     });
     if (error) return { status: 'failed', error: await describeInvokeError(response) };
