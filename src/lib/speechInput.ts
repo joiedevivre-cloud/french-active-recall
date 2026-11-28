@@ -38,7 +38,7 @@ export function startSpeechInput(onResult: (text: string) => void, onError: (mes
   }
 
   const recognition = new SpeechRecognitionCtor();
-  recognition.lang = 'fr-FR';
+  recognition.lang = frenchRecognitionLang();
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
 
@@ -90,7 +90,7 @@ export function startContinuousSpeech(handlers: {
     return null;
   }
   const rec = new Ctor();
-  rec.lang = 'fr-FR';
+  rec.lang = frenchRecognitionLang();
   rec.continuous = true;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
@@ -122,4 +122,45 @@ export function startContinuousSpeech(handlers: {
       rec.stop();
     },
   };
+}
+
+/**
+ * fr-CA when the device lists Canadian French among its languages, else
+ * fr-FR (both understand the other's speech fine; this only nudges spelling
+ * of regional words).
+ */
+export function frenchRecognitionLang(languages: readonly string[] | undefined = (globalThis as any).navigator?.languages): 'fr-CA' | 'fr-FR' {
+  return (languages ?? []).some((l) => /^fr[-_]CA$/i.test(l)) ? 'fr-CA' : 'fr-FR';
+}
+
+/**
+ * Best MediaRecorder mime type the server transcriber accepts: opus/webm
+ * (Android Chrome, desktop Chrome/Firefox), else mp4/aac (iOS Safari).
+ * Returns undefined to let the browser choose.
+ */
+export function pickRecorderMimeType(isSupported: (t: string) => boolean): string | undefined {
+  for (const t of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']) {
+    try {
+      if (isSupported(t)) return t;
+    } catch {
+      /* some browsers throw instead of returning false */
+    }
+  }
+  return undefined;
+}
+
+/** Recordings shorter than this are treated as accidental taps. */
+export const MIN_RECORDING_MS = 600;
+/** Auto-stop so a forgotten recording can't run on (one spoken sentence is the goal). */
+export const MAX_RECORDING_MS = 120_000;
+
+/** Korean message for a server transcription failure code. */
+export function describeTranscribeError(code: string): string {
+  if (/no_speech/.test(code)) return '녹음에서 말소리를 찾지 못했어요. 조금 더 크게, 마이크 가까이에서 다시 녹음해 보세요.';
+  if (/too_short/.test(code)) return '녹음이 너무 짧아요. 버튼을 누른 뒤 말하고, 다 말한 다음 종료를 눌러 주세요.';
+  if (/daily_limit|budget/.test(code)) return '오늘 음성 인식 사용량을 다 썼어요. 문장을 직접 입력해서 제출해 주세요.';
+  if (/audio_too_large/.test(code)) return '녹음이 너무 길어요. 한 문장만 짧게 다시 녹음해 주세요.';
+  if (/concurrent/.test(code)) return '이전 요청을 처리 중이에요. 잠시 후 다시 음성 인식을 눌러 주세요.';
+  if (/Failed to fetch|NetworkError|network|load failed/i.test(code)) return '인터넷 연결이 불안정해서 음성 인식에 실패했어요. 다시 음성 인식을 눌러 주세요.';
+  return `음성 인식에 실패했어요 (${code}). 다시 음성 인식을 누르거나 직접 입력해 주세요.`;
 }

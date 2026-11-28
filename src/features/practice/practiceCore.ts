@@ -347,6 +347,8 @@ export interface PendingAnswer {
   speech: { transcriptRaw: string; edited: boolean; durationMs: number | null } | null;
   responseStartMs: number | null;
   hintLevel: number;
+  /** 재녹음 count for this item (optional: older saved sessions lack it) */
+  reRecordCount?: number;
 }
 
 export interface SessionItem {
@@ -517,4 +519,82 @@ ${correction}
 - 교정된 프랑스어 문장 — 한국어 뜻
 
 시작해 줘. 첫 질문부터.`;
+}
+
+// ---- 단계별 힌트 ------------------------------------------------------------------
+
+export const HINT_STAGE_COUNT = 3;
+export const HINT_STAGE_LABEL: Record<1 | 2 | 3, string> = {
+  1: '1단계 · 핵심 어휘',
+  2: '2단계 · 문법 구조와 문장 시작',
+  3: '3단계 · 전체 예시 문장',
+};
+
+export interface HintStages {
+  vocab: { fr: string; ko: string | null }[];
+  structure: { pattern: string | null; glossKo: string | null; componentsKo: string | null };
+  sentenceStart: string | null;
+  example: { fr: string; ko: string | null } | null;
+}
+
+const FR_STOPWORDS = new Set(
+  (
+    "le la les l un une des du de d au aux à a et ou mais donc car ni que qu qui quoi dont où ce c cet cette ces se s sa son ses " +
+    'mon ma mes ton ta tes notre nos votre vos leur leurs je j tu il elle on nous vous ils elles me m te t lui y en ne n pas plus ' +
+    'très bien est sont suis es être avoir ai as avons avez ont été fait faire pour par avec sans dans sur sous chez entre vers ' +
+    'comme si quand aussi tout tous toute toutes même cela ça ceci là ici alors puis encore déjà va vais vont'
+  ).split(/\s+/)
+);
+
+function frWords(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/[’']/g, ' ')
+    .split(/[^a-zà-ÿœæç-]+/i)
+    .map((w) => w.replace(/^-+|-+$/g, ''))
+    .filter(Boolean);
+}
+
+/** First words of the model answer (about a third, 2~4 words) + "…" */
+export function sentenceStartOf(modelAnswerFr: string | null | undefined): string | null {
+  const words = (modelAnswerFr ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length < 3) return null;
+  const n = Math.min(4, Math.max(2, Math.round(words.length / 3)));
+  return `${words.slice(0, n).join(' ').replace(/[,;:]$/, '')} …`;
+}
+
+/**
+ * Hints built only from data the exercise already has (no AI call, so they
+ * show instantly and also work for exercises generated before this feature).
+ */
+export function buildHintStages(input: {
+  expressionFr: string;
+  meaningKo: string | null;
+  pattern: string | null;
+  patternGlossKo: string | null;
+  componentsKo: string | null;
+  modelAnswerFr: string | null;
+  promptKo: string | null;
+}): HintStages {
+  const vocab: HintStages['vocab'] = [{ fr: input.expressionFr, ko: input.meaningKo }];
+  if (input.modelAnswerFr) {
+    const taken = new Set([...frWords(input.expressionFr), ...frWords(input.pattern ?? '')]);
+    for (const w of frWords(input.modelAnswerFr)) {
+      if (vocab.length >= 4) break;
+      if (w.length < 4 || FR_STOPWORDS.has(w) || taken.has(w)) continue;
+      taken.add(w);
+      vocab.push({ fr: w, ko: null });
+    }
+  }
+  return {
+    vocab,
+    structure: { pattern: input.pattern, glossKo: input.patternGlossKo, componentsKo: input.componentsKo },
+    sentenceStart: sentenceStartOf(input.modelAnswerFr),
+    example: input.modelAnswerFr ? { fr: input.modelAnswerFr, ko: input.promptKo } : null,
+  };
+}
+
+/** Stages actually opened, for the 학습 기록 (e.g. level 2 -> [1, 2]). */
+export function openedHintStages(level: number): number[] {
+  return Array.from({ length: Math.max(0, Math.min(HINT_STAGE_COUNT, Math.floor(level))) }, (_, i) => i + 1);
 }

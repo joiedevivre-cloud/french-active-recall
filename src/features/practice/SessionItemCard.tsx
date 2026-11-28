@@ -12,7 +12,10 @@ import { RatingButtons } from '@/features/review/cards/RatingButtons';
 import { CorrectionView } from '@/features/review/cards/CorrectionView';
 import { FollowupPanel } from '@/features/review/followup/FollowupPanel';
 import { SpeechAnswerInput, type SpeechCapture } from './SpeechAnswerInput';
+import { HintPanel } from './HintPanel';
 import {
+  buildHintStages,
+  openedHintStages,
   fluencyLabel,
   isCorrectRating,
   responseStartLabel,
@@ -101,6 +104,7 @@ export function SessionItemCard({
   const [generating, setGenerating] = useState(false);
   const [answer, setAnswer] = useState(() => item.pending?.answer ?? readDraft(item.id));
   const [hintLevel, setHintLevel] = useState(item.pending?.hintLevel ?? 0);
+  const [reRecordCount, setReRecordCount] = useState(item.pending?.reRecordCount ?? 0);
   const [shownAt, setShownAt] = useState<number | null>(null);
   const [startedMs, setStartedMs] = useState<number | null>(item.pending?.responseStartMs ?? null);
   const [now, setNow] = useState(Date.now());
@@ -227,17 +231,22 @@ export function SessionItemCard({
       setSubmitError(out.error ?? 'unknown_error'); // answer stays
       return;
     }
-    const sp = speechPayload ? { ...speechPayload, durationMs: speech?.durationMs ?? null } : null;
+    // keep the recording length even when recognition failed and the answer was typed
+    const sp =
+      item.mode === 'speaking' && speech
+        ? { transcriptRaw: speech.transcriptRaw, edited: speech.transcriptRaw.trim() !== answer.trim(), durationMs: speech.durationMs ?? null }
+        : null;
     setCorrection(out.correction);
     setSuggested(out.aiSuggestedRating ?? null);
     setPendingSpeech(sp);
     await onPersist({
-      pending: { answer, correction: out.correction, suggestedRating: out.aiSuggestedRating ?? null, speech: sp, responseStartMs: startedMs, hintLevel },
+      pending: { answer, correction: out.correction, suggestedRating: out.aiSuggestedRating ?? null, speech: sp, responseStartMs: startedMs, hintLevel, reRecordCount },
     });
   }
 
   async function reRecord() {
     // 재녹음 및 재평가: same exercise, new answer; the grade is still given only once
+    setReRecordCount((n) => n + 1);
     setCorrection(null);
     setSuggested(null);
     setSpeech(null);
@@ -285,7 +294,11 @@ export function SessionItemCard({
         constructionKey: target.constructionKey,
         practiceMeta: {
           niveau,
+          hint_used: hintLevel > 0,
           hint_level: hintLevel,
+          hint_stages: openedHintStages(hintLevel),
+          rerecord_count: item.mode === 'speaking' ? reRecordCount : null,
+          input_method: item.mode === 'speaking' ? (pendingSpeech?.transcriptRaw ? (pendingSpeech.edited ? 'voice_edited' : 'voice') : 'typed') : 'typed',
           response_start_ms: startedMs,
           timer_sec: timerSec,
           speech: pendingSpeech ? { transcript_raw: pendingSpeech.transcriptRaw, edited: pendingSpeech.edited, duration_ms: pendingSpeech.durationMs, wpm } : null,
@@ -325,10 +338,9 @@ export function SessionItemCard({
     loopRef.current = speakFrenchLoop(exercise.modelAnswerFr, setLooping);
   }
 
-  // ---- prompt by niveau (+ hints) ----
-  const showPattern = niveau <= 2 || hintLevel >= 1;
-  const showExpression = niveau === 1 || hintLevel >= 2;
-  const maxHint = niveau === 1 ? 0 : niveau === 2 ? 1 : 2;
+  // ---- prompt by niveau (hints are a separate, staged panel) ----
+  const showPattern = niveau <= 2;
+  const showExpression = niveau === 1;
   const elapsed = shownAt ? now - shownAt : 0;
   const remaining = timerSec ? Math.max(0, timerSec * 1000 - elapsed) : null;
 
@@ -378,12 +390,27 @@ export function SessionItemCard({
         {exercise.validation && exercise.validation.passed === false && (
           <p className="mt-2 text-xs text-amber-600">⚠ 자동 검증에서 이 문제가 목표 문법을 꼭 요구하지 않을 수 있다고 나왔어요: {exercise.validation.issue_ko}</p>
         )}
-        {!correction && hintLevel < maxHint && (
-          <button onClick={() => setHintLevel((h) => h + 1)} className="mt-3 text-xs text-blue-600 underline dark:text-blue-400">
-            💡 힌트 보기 {hintLevel === 0 ? '(목표 문법)' : '(표현)'}
-          </button>
+        {(!correction || hintLevel > 0) && (
+          <div className="flex flex-col">
+            <HintPanel
+              stages={buildHintStages({
+                expressionFr: target.expressionFr,
+                meaningKo: target.meaningKo,
+                pattern: exercise.promptFrPattern ?? target.pattern,
+                patternGlossKo: koGlossFor(exercise.promptFrPattern ?? target.pattern) ?? null,
+                componentsKo: exercise.validation?.target_analysis?.components_ko ?? null,
+                modelAnswerFr: exercise.modelAnswerFr ?? null,
+                promptKo: exercise.promptKo,
+              })}
+              level={hintLevel}
+              onReveal={(lv) => {
+                if (correction) return; // after grading, hints are view-only
+                setHintLevel((h) => Math.max(h, lv));
+              }}
+              onSpeak={speakFrench}
+            />
+          </div>
         )}
-        {hintLevel > 0 && <p className="mt-1 text-[11px] text-slate-400">힌트 사용 — 학습 기록에 저장돼요</p>}
       </div>
 
       {!correction && timerSec !== null && (
@@ -404,6 +431,8 @@ export function SessionItemCard({
               onChange={(v) => changeAnswer(v)}
               onStart={markStarted}
               onCapture={(c) => setSpeech(c)}
+              onReRecord={() => setReRecordCount((n) => n + 1)}
+              context={{ expressionFr: target.expressionFr, pattern: exercise.promptFrPattern ?? target.pattern }}
             />
           ) : (
             <textarea

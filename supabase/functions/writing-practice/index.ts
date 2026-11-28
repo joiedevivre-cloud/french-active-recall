@@ -39,6 +39,17 @@ import {
   validationPassed,
   type ExerciseValidation,
 } from '../_shared/practiceExercise.ts';
+import {
+  DAILY_SPEECH_SECONDS_LIMIT,
+  MAX_AUDIO_BYTES,
+  MAX_AUDIO_SECONDS,
+  TRANSCRIBE_MODEL,
+  audioExtension,
+  base64ByteLength,
+  buildTranscribePrompt,
+  cleanTranscript,
+  transcribeCostUsd,
+} from '../_shared/transcribe.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -129,6 +140,7 @@ Deno.serve(async (req) => {
     if (body.action === 'generate') return await handleGenerate(admin, userId, body);
     if (body.action === 'correct') return await handleCorrect(admin, userId, body);
     if (body.action === 'followup') return await handleFollowup(admin, userId, body);
+    if (body.action === 'transcribe') return await handleTranscribe(admin, userId, body);
     return jsonResponse({ error: 'unknown_action' }, 400);
   } catch (err) {
     console.error('[writing-practice] unhandled error', err instanceof Error ? err.stack ?? err.message : err);
@@ -650,6 +662,70 @@ async function handleFollowup(admin: ReturnType<typeof createClient>, userId: st
     const isTruncation = message.includes('output_truncated');
     console.error('[writing-practice] followup_failed', err instanceof Error ? err.stack ?? err.message : err);
     return jsonResponse({ error: isTruncation ? 'output_truncated' : 'openai_call_failed', message }, 502);
+  } finally {
+    await admin.from('ai_active_requests').delete().eq('user_id', userId);
+  }
+}
+
+/**
+ * French speech-to-text of a finished recording (base64 in JSON). Returns
+ * the words as spoken -- never corrected, the grader needs the real answer.
+ */
+async function handleTranscribe(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+  const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64 : '';
+  const mimeType = typeof body.mimeType === 'string' ? body.mimeType : '';
+  const ext = audioExtension(mimeType);
+  const durationSec = Math.min(MAX_AUDIO_SECONDS, Math.max(1, Math.ceil(Number(body.durationMs ?? 0) / 1000) || 1));
+  if (!audioBase64) return jsonResponse({ error: 'missing_audio' }, 400);
+  if (!ext) return jsonResponse({ error: 'unsupported_audio_format' }, 400);
+  if (base64ByteLength(audioBase64) > MAX_AUDIO_BYTES) return jsonResponse({ error: 'audio_too_large' }, 413);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: usage } = await admin.from('ai_daily_usage').select('speech_seconds').eq('user_id', userId).eq('usage_date', today).maybeSingle();
+  if ((usage?.speech_seconds ?? 0) + durationSec > DAILY_SPEECH_SECONDS_LIMIT) return jsonResponse({ error: 'daily_limit_exceeded' }, 429);
+  if (!OPENAI_API_KEY) return jsonResponse({ error: 'openai_key_not_configured' }, 500);
+
+  const lock = await checkBudgetAndLock(admin, userId);
+  if (lock.error) return lock.error;
+  try {
+    let bytes: Uint8Array;
+    try {
+      const bin = atob(audioBase64);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } catch {
+      return jsonResponse({ error: 'invalid_audio_encoding' }, 400);
+    }
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: mimeType.split(';')[0] }), `answer.${ext}`);
+    form.append('model', TRANSCRIBE_MODEL);
+    form.append('language', 'fr');
+    form.append('response_format', 'json');
+    form.append(
+      'prompt',
+      buildTranscribePrompt({
+        expressionFr: typeof body.expressionFr === 'string' ? body.expressionFr : null,
+        pattern: typeof body.pattern === 'string' ? body.pattern : null,
+      })
+    );
+    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
+      body: form,
+    });
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => '');
+      console.error('[writing-practice] transcribe_failed', response.status, errorBody.slice(0, 500));
+      return jsonResponse({ error: 'transcription_failed', message: `openai_http_${response.status}` }, 502);
+    }
+    const payload = await response.json();
+    const text = cleanTranscript(payload?.text);
+    await admin.rpc('increment_ai_usage', { p_user_id: userId, p_cost_usd: transcribeCostUsd(durationSec), p_speech_seconds: durationSec });
+    if (!text) return jsonResponse({ ok: false, error: 'no_speech' });
+    return jsonResponse({ ok: true, text });
+  } catch (err) {
+    console.error('[writing-practice] transcribe_failed', err instanceof Error ? err.stack ?? err.message : err);
+    return jsonResponse({ error: 'transcription_failed', message: String(err) }, 502);
   } finally {
     await admin.from('ai_active_requests').delete().eq('user_id', userId);
   }

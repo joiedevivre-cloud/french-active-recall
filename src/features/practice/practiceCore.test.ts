@@ -331,3 +331,51 @@ describe('expressionPrioritySignals (rolled up for the 오늘의 학습 queue)',
     expect(sig.get('confier')!.score).toBeGreaterThan(sig.get('lutter')!.score);
   });
 });
+
+import { buildHintStages, openedHintStages, sentenceStartOf } from './practiceCore';
+
+describe('단계별 힌트', () => {
+  const base = {
+    expressionFr: 'lutter contre le stress',
+    meaningKo: '스트레스와 싸우다',
+    pattern: 'lutter contre + GN',
+    patternGlossKo: '~에 맞서 싸우다',
+    componentsKo: 'lutter(동사) + contre(전치사) + 명사구',
+    modelAnswerFr: 'Je fais du sport tous les jours pour lutter contre le stress.',
+    promptKo: '나는 스트레스를 이겨내려고 매일 운동한다.',
+  };
+
+  it('stage 1 = the expression with its meaning + content words of the model answer', () => {
+    const h = buildHintStages(base);
+    expect(h.vocab[0]).toEqual({ fr: 'lutter contre le stress', ko: '스트레스와 싸우다' });
+    const words = h.vocab.map((v) => v.fr);
+    expect(words).toContain('sport');
+    expect(words).toContain('jours');
+    expect(words).not.toContain('pour'); // stopword
+    expect(words.filter((w) => w === 'stress')).toHaveLength(0); // already in the expression
+    expect(h.vocab.length).toBeLessThanOrEqual(4);
+  });
+
+  it('stage 2 = structure + sentence start; stage 3 = full example with Korean', () => {
+    const h = buildHintStages(base);
+    expect(h.structure).toEqual({ pattern: 'lutter contre + GN', glossKo: '~에 맞서 싸우다', componentsKo: base.componentsKo });
+    expect(h.sentenceStart).toBe('Je fais du sport …');
+    expect(h.example).toEqual({ fr: base.modelAnswerFr, ko: base.promptKo });
+  });
+
+  it('older exercises without a model answer still get stage 1-2', () => {
+    const h = buildHintStages({ ...base, modelAnswerFr: null, componentsKo: null });
+    expect(h.vocab).toHaveLength(1);
+    expect(h.sentenceStart).toBeNull();
+    expect(h.example).toBeNull();
+    expect(h.structure.pattern).toBe('lutter contre + GN');
+  });
+
+  it('sentenceStartOf / openedHintStages', () => {
+    expect(sentenceStartOf('Oui, merci')).toBeNull();
+    expect(sentenceStartOf('Je voudrais que tu viennes, demain.')).toBe('Je voudrais …');
+    expect(openedHintStages(0)).toEqual([]);
+    expect(openedHintStages(2)).toEqual([1, 2]);
+    expect(openedHintStages(9)).toEqual([1, 2, 3]);
+  });
+});

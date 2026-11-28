@@ -1,12 +1,8 @@
-import { useState } from 'react';
 import type { WritingModeCardProps } from '@/features/review/cards/TransformCard';
 import { WritingCardShell } from '@/features/review/cards/WritingCardShell';
-import { isSpeechInputSupported, startSpeechInput, type SpeechInputHandle } from '@/lib/speechInput';
+import { SpeechAnswerInput } from '@/features/practice/SpeechAnswerInput';
 
 export function SpeakingCard({ expressionId, reviewStateId, reviewState, exercise, onComplete }: WritingModeCardProps) {
-  const [listening, setListening] = useState(false);
-  const [handle, setHandle] = useState<SpeechInputHandle | null>(null);
-
   return (
     <WritingCardShell
       expressionId={expressionId}
@@ -24,40 +20,8 @@ export function SpeakingCard({ expressionId, reviewStateId, reviewState, exercis
         </div>
       }
       renderInput={(value, setValue) => (
-        <div className="flex flex-col gap-2">
-          {isSpeechInputSupported() && (
-            <button
-              type="button"
-              onClick={() => {
-                if (listening) {
-                  handle?.stop();
-                  setListening(false);
-                  return;
-                }
-                setListening(true);
-                const h = startSpeechInput(
-                  (text) => {
-                    setValue(text);
-                    setListening(false);
-                  },
-                  () => setListening(false)
-                );
-                setHandle(h);
-              }}
-              className={`rounded-full border py-2 text-sm ${listening ? 'border-red-500 text-red-500' : 'border-slate-300 dark:border-slate-700'}`}
-            >
-              {listening ? '🎙️ 듣는 중... (다시 눌러 멈춤)' : '🎙️ 마이크로 말하기'}
-            </button>
-          )}
-          <textarea
-            autoFocus
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={isSpeechInputSupported() ? '또는 직접 입력하세요' : '프랑스어로 입력하세요 (이 브라우저는 음성 인식 미지원)'}
-            className="w-full rounded-xl border border-slate-300 p-3 text-base dark:border-slate-700 dark:bg-slate-900"
-            rows={3}
-          />
-        </div>
+        // record -> server French STT -> editable text (same component as 연습 세션)
+        <SpeechAnswerInput value={value} onChange={setValue} onStart={() => {}} onCapture={() => {}} context={{ pattern: exercise.promptFrPattern }} />
       )}
     />
   );

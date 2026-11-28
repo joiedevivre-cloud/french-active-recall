@@ -14,7 +14,7 @@ export interface GeneratedExercise {
   modelAnswerFr?: string | null;
   questionFr?: string | null;
   situationKo?: string | null;
-  validation?: { passed?: boolean; issue_ko?: string | null } | null;
+  validation?: { passed?: boolean; issue_ko?: string | null; target_analysis?: { construction?: string; components_ko?: string } | null } | null;
 }
 
 export interface GenerateOutcome {
@@ -98,6 +98,52 @@ export async function correctAnswer(input: {
     if (error) return { status: 'failed', error: await describeInvokeError(response) };
     if (!data?.ok) return { status: 'failed', error: data?.error ?? 'invalid_response' };
     return { status: 'success', correction: data.correction, aiSuggestedRating: data.aiSuggestedRating };
+  } catch (err) {
+    return { status: 'failed', error: err instanceof Error ? err.message : 'unknown_error' };
+  }
+}
+
+export interface TranscribeOutcome {
+  status: 'success' | 'failed';
+  text?: string;
+  /** 'no_speech' | 'daily_limit_exceeded' | HTTP/other detail */
+  error?: string;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result ?? '');
+      resolve(s.slice(s.indexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('read_failed'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Server-side French speech-to-text of a finished recording (words as spoken, uncorrected). */
+export async function transcribeAudio(input: {
+  audio: Blob;
+  durationMs: number | null;
+  expressionFr?: string | null;
+  pattern?: string | null;
+}): Promise<TranscribeOutcome> {
+  try {
+    const audioBase64 = await blobToBase64(input.audio);
+    const { data, error, response } = await supabase.functions.invoke('writing-practice', {
+      body: {
+        action: 'transcribe',
+        audioBase64,
+        mimeType: input.audio.type || 'audio/webm',
+        durationMs: input.durationMs,
+        expressionFr: input.expressionFr ?? null,
+        pattern: input.pattern ?? null,
+      },
+    });
+    if (error) return { status: 'failed', error: await describeInvokeError(response) };
+    if (!data?.ok) return { status: 'failed', error: data?.error ?? 'invalid_response' };
+    return { status: 'success', text: String(data.text ?? '') };
   } catch (err) {
     return { status: 'failed', error: err instanceof Error ? err.message : 'unknown_error' };
   }

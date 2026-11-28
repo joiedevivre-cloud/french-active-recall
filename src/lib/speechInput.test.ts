@@ -45,3 +45,31 @@ describe('startSpeechInput (fallback behavior)', () => {
     expect(stopMock).toHaveBeenCalled();
   });
 });
+
+import { describeTranscribeError, frenchRecognitionLang, pickRecorderMimeType } from '@/lib/speechInput';
+
+describe('speech helpers', () => {
+  it('uses fr-CA only when the device lists Canadian French', () => {
+    expect(frenchRecognitionLang(['ko-KR', 'fr-CA'])).toBe('fr-CA');
+    expect(frenchRecognitionLang(['fr_ca'])).toBe('fr-CA');
+    expect(frenchRecognitionLang(['ko-KR', 'en-US'])).toBe('fr-FR');
+    expect(frenchRecognitionLang(undefined)).toBe('fr-FR');
+  });
+
+  it('prefers webm/opus, falls back to mp4, survives a throwing isTypeSupported', () => {
+    expect(pickRecorderMimeType((t) => t.startsWith('audio/webm'))).toBe('audio/webm;codecs=opus');
+    expect(pickRecorderMimeType((t) => t === 'audio/mp4')).toBe('audio/mp4');
+    expect(pickRecorderMimeType(() => false)).toBeUndefined();
+    expect(
+      pickRecorderMimeType(() => {
+        throw new Error('nope');
+      })
+    ).toBeUndefined();
+  });
+
+  it('gives Korean messages for transcription failures', () => {
+    expect(describeTranscribeError('no_speech')).toContain('말소리');
+    expect(describeTranscribeError('daily_limit_exceeded')).toContain('직접 입력');
+    expect(describeTranscribeError('Failed to fetch')).toContain('다시 음성 인식');
+  });
+});
