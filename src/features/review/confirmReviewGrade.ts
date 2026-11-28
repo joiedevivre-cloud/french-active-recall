@@ -17,6 +17,11 @@ export interface ConfirmReviewGradeInput {
   aiSuggestedRating?: DbRating | null;
   aiFeedback?: Record<string, unknown> | null;
   grammarTags?: string[];
+  /** false = log the attempt (stats/history) WITHOUT touching review_states. Default true. (migration 0021) */
+  applyFsrs?: boolean;
+  sessionId?: string | null;
+  constructionKey?: string | null;
+  practiceMeta?: Record<string, unknown> | null;
 }
 
 export interface ConfirmReviewGradeResult {
@@ -57,6 +62,11 @@ export async function confirmReviewGrade(
     p_ai_suggested_rating: input.aiSuggestedRating ?? null,
     p_ai_feedback: input.aiFeedback ?? null,
     p_grammar_tags: input.grammarTags ?? [],
+    // Only sent when used, so every pre-existing caller makes the exact same call as before.
+    ...(input.applyFsrs === false ? { p_apply_fsrs: false } : {}),
+    ...(input.sessionId ? { p_session_id: input.sessionId } : {}),
+    ...(input.constructionKey ? { p_construction_key: input.constructionKey } : {}),
+    ...(input.practiceMeta ? { p_practice_meta: input.practiceMeta } : {}),
   });
 
   if (error) throw error;

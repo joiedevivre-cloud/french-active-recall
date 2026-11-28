@@ -5,6 +5,7 @@ import { confirmReviewGrade } from '@/features/review/confirmReviewGrade';
 import { correctAnswer, type WritingMode } from '@/features/today/writingPracticeClient';
 import { RatingButtons } from '@/features/review/cards/RatingButtons';
 import { FollowupPanel } from '@/features/review/followup/FollowupPanel';
+import { CorrectionView } from '@/features/review/cards/CorrectionView';
 
 export interface WritingCardShellProps {
   promptHeader: ReactNode;
@@ -106,29 +107,7 @@ export function WritingCardShell({
 
       {correction && (
         <div className="flex flex-col gap-3">
-          <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
-            <p className="text-sm text-slate-400">내 답변</p>
-            <p className="mt-1">{answer}</p>
-          </div>
-
-          {correction.corrected_fr && (
-            <div className="rounded-2xl border border-green-200 p-4 dark:border-green-800">
-              <p className="text-sm text-slate-400">모범 답안</p>
-              <p className="mt-1 font-medium">{correction.corrected_fr}</p>
-            </div>
-          )}
-
-          <p className="text-sm text-slate-600 dark:text-slate-300">{correction.explanation_ko}</p>
-
-          {[...correction.grammar_errors, ...correction.vocab_preposition_errors, ...correction.tense_conjugation_errors].length > 0 && (
-            <ul className="flex flex-col gap-1 text-sm text-amber-600">
-              {[...correction.grammar_errors, ...correction.vocab_preposition_errors, ...correction.tense_conjugation_errors].map((e, i) => (
-                <li key={i}>⚠ {e.text}: {e.note_ko}</li>
-              ))}
-            </ul>
-          )}
-
-          {correction.naturalness_notes_ko && <p className="text-xs text-slate-400">{correction.naturalness_notes_ko}</p>}
+          <CorrectionView answer={answer} correction={correction} />
 
           {/* Questions are additive only: the correction above and the grade below are untouched by them. */}
           <FollowupPanel

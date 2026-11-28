@@ -28,6 +28,17 @@ import {
   type FollowupContext,
   type FollowupTurn,
 } from '../_shared/reviewFollowup.ts';
+import {
+  CORRECTION_EXTRA_PROPERTIES,
+  GENERATE_V2_PROMPT_VERSION,
+  GENERATE_V2_SCHEMA,
+  VALIDATE_SCHEMA,
+  VALIDATE_SYSTEM_PROMPT,
+  buildGenerateV2Prompt,
+  correctionExtraPrompt,
+  validationPassed,
+  type ExerciseValidation,
+} from '../_shared/practiceExercise.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -39,7 +50,7 @@ const MODEL_PRICING_PER_1M_TOKENS: Record<string, { input: number; output: numbe
   'gpt-4o-mini': { input: 0.15, output: 0.6 },
 };
 const GENERATE_MAX_OUTPUT_TOKENS = 700;
-const CORRECT_MAX_OUTPUT_TOKENS = 1200;
+const CORRECT_MAX_OUTPUT_TOKENS = 2200;
 
 const GENERATE_RESULT_SCHEMA = {
   type: 'object',
@@ -76,10 +87,12 @@ const CORRECT_RESULT_SCHEMA = {
     corrected_fr: { type: ['string', 'null'] },
     explanation_ko: { type: 'string' },
     grammar_error_tags: { type: 'array', items: { type: 'string' } },
+    ...CORRECTION_EXTRA_PROPERTIES,
   },
   required: [
     'meaning_ok', 'grammar_errors', 'vocab_preposition_errors', 'tense_conjugation_errors',
     'naturalness_notes_ko', 'target_grammar_used', 'corrected_fr', 'explanation_ko', 'grammar_error_tags',
+    ...Object.keys(CORRECTION_EXTRA_PROPERTIES),
   ],
   additionalProperties: false,
 };
@@ -138,6 +151,11 @@ async function handleGenerate(admin: ReturnType<typeof createClient>, userId: st
 
   const { data: expr } = await admin.from('expressions').select('id, expression_fr').eq('id', expressionId).eq('user_id', userId).maybeSingle();
   if (!expr) return jsonResponse({ error: 'expression_not_found' }, 404);
+
+  // Practice sessions (/practice): analyzed + validated exercise with model answer.
+  if (body.v2 === true) {
+    return await handleGenerateV2(admin, userId, body, expr as { id: string; expression_fr: string }, mode, targetPattern, grammarTags, forceNew);
+  }
 
   let existingQuery = admin
     .from('writing_exercises')
@@ -232,6 +250,159 @@ async function handleGenerate(admin: ReturnType<typeof createClient>, userId: st
   }
 }
 
+// v2 generation for practice sessions: (1) the model analyzes the target
+// construction before writing the exercise, (2) a separate checker call
+// verifies the Korean prompt really needs the target and the model answer
+// uses it and matches the meaning, (3) on failure ONE regeneration with the
+// checker's feedback, (4) the validation result is stored with the row.
+// Cached rows are reused only if they are v2, same mode, AND passed validation.
+async function handleGenerateV2(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+  body: Record<string, unknown>,
+  expr: { id: string; expression_fr: string },
+  mode: string,
+  targetPattern: string | null,
+  grammarTags: string[],
+  forceNew: boolean
+) {
+  const variation = typeof body.variation === 'string' ? body.variation.slice(0, 200) : null;
+  const COLS = 'id, mode, times_used, prompt_ko, prompt_fr_pattern, scenario_context, model_answer_fr, question_fr, situation_ko, validation, prompt_version';
+
+  let poolQuery = admin
+    .from('writing_exercises')
+    .select(COLS)
+    .eq('user_id', userId)
+    .eq('expression_id', expr.id)
+    .order('created_at', { ascending: false })
+    .limit(40);
+  if (targetPattern) poolQuery = poolQuery.eq('prompt_fr_pattern', targetPattern);
+  const { data: pool } = await poolQuery;
+  // deno-lint-ignore no-explicit-any
+  const rows = (pool ?? []) as Array<Record<string, any>>;
+  const reusable = rows.filter(
+    (r) => r.mode === mode && r.prompt_version === GENERATE_V2_PROMPT_VERSION && validationPassed(r.validation as ExerciseValidation)
+  );
+  // deno-lint-ignore no-explicit-any
+  const toExercise = (r: Record<string, any>, cachedFlag: boolean) => ({
+    ok: true,
+    cached: cachedFlag,
+    exercise: {
+      id: r.id,
+      mode,
+      promptKo: r.prompt_ko,
+      promptFrPattern: r.prompt_fr_pattern,
+      scenarioContext: r.scenario_context ?? null,
+      grammarTags,
+      modelAnswerFr: r.model_answer_fr ?? null,
+      questionFr: r.question_fr ?? null,
+      situationKo: r.situation_ko ?? null,
+      validation: r.validation ?? null,
+    },
+  });
+  const cached = pickCachedExercise(reusable.map((r) => ({ id: r.id, timesUsed: r.times_used })), forceNew);
+  if (cached) {
+    const row = reusable.find((r) => r.id === cached.id)!;
+    await admin.from('writing_exercises').update({ times_used: row.times_used + 1 }).eq('id', row.id);
+    return jsonResponse(toExercise(row, true));
+  }
+
+  const gate = await checkBudgetAndLock(admin, userId);
+  if (gate.error) return gate.error;
+
+  try {
+    const { data: limits } = await admin.from('ai_rate_limits').select('*').eq('user_id', userId).single();
+    if (!limits) return jsonResponse({ error: 'rate_limits_not_provisioned' }, 500);
+    const today = new Date().toISOString().slice(0, 10);
+    const { data: usage } = await admin.from('ai_daily_usage').select('writing_generations_count').eq('user_id', userId).eq('usage_date', today).maybeSingle();
+    if ((usage?.writing_generations_count ?? 0) >= limits.daily_writing_generations) return jsonResponse({ error: 'daily_limit_exceeded' }, 429);
+    if (!OPENAI_API_KEY) return jsonResponse({ error: 'openai_key_not_configured' }, 500);
+    const model = limits.allowed_models?.[0] ?? 'gpt-4o-mini';
+    const pricing = MODEL_PRICING_PER_1M_TOKENS[model] ?? MODEL_PRICING_PER_1M_TOKENS['gpt-4o-mini'];
+    let cost = 0;
+    const addCost = (c: { inputTokens: number; outputTokens: number }) => {
+      cost += (c.inputTokens / 1_000_000) * pricing.input + (c.outputTokens / 1_000_000) * pricing.output;
+    };
+
+    const avoidPrompts = rows.map((r) => r.prompt_ko).filter((p): p is string => typeof p === 'string').slice(0, 10);
+    // deno-lint-ignore no-explicit-any
+    let generated: any = null;
+    let validation: ExerciseValidation | null = null;
+    let retryFeedback: string | null = null;
+    let attempts = 0;
+    while (attempts < 2) {
+      attempts++;
+      const gen = await callOpenAI(
+        buildGenerateV2Prompt({ expressionFr: expr.expression_fr, mode, targetPattern, variation, avoidPrompts, retryFeedback }),
+        'Generate one exercise now.',
+        model,
+        GENERATE_V2_SCHEMA,
+        'exercise_generation_v2',
+        1100
+      );
+      addCost(gen);
+      generated = gen.result;
+      const check = await callOpenAI(
+        VALIDATE_SYSTEM_PROMPT,
+        JSON.stringify({
+          target_construction: targetPattern ?? generated.target_analysis?.construction ?? null,
+          saved_expression: expr.expression_fr,
+          prompt_ko: generated.prompt_ko,
+          question_fr: generated.question_fr,
+          model_answer_fr: generated.model_answer_fr,
+        }),
+        model,
+        VALIDATE_SCHEMA,
+        'exercise_validation',
+        300
+      );
+      addCost(check);
+      validation = check.result as ExerciseValidation;
+      if (validationPassed(validation)) break;
+      retryFeedback = validation.issue_ko ?? 'target construction not required or not used';
+    }
+
+    const pattern = targetPattern ?? generated.prompt_fr_pattern ?? generated.target_analysis?.construction ?? null;
+    const contentHash = await sha256Hex(JSON.stringify(generated));
+    const { data: inserted, error: insertError } = await admin
+      .from('writing_exercises')
+      .upsert(
+        {
+          user_id: userId,
+          expression_id: expr.id,
+          mode,
+          grammar_tags: grammarTags,
+          prompt_ko: generated.prompt_ko,
+          prompt_fr_pattern: pattern,
+          scenario_context: null,
+          model,
+          prompt_version: GENERATE_V2_PROMPT_VERSION,
+          content_hash: contentHash,
+          times_used: 1,
+          model_answer_fr: generated.model_answer_fr,
+          question_fr: generated.question_fr,
+          situation_ko: generated.situation_ko,
+          validation: { ...validation, passed: validationPassed(validation), attempts, target_analysis: generated.target_analysis },
+        },
+        { onConflict: 'user_id,expression_id,mode,content_hash' }
+      )
+      .select(COLS)
+      .single();
+    if (insertError || !inserted) throw new Error(`writing_exercise_insert_failed: ${insertError?.message}`);
+
+    await admin.rpc('increment_ai_usage', { p_user_id: userId, p_cost_usd: cost, p_writing_generations: 1 });
+    // deno-lint-ignore no-explicit-any
+    return jsonResponse(toExercise(inserted as Record<string, any>, false));
+  } catch (err) {
+    const message = String(err);
+    const isTruncation = message.includes('output_truncated');
+    console.error('[writing-practice] generate_v2_failed', err instanceof Error ? err.stack ?? err.message : err);
+    return jsonResponse({ error: isTruncation ? 'output_truncated' : 'openai_call_failed', message }, 502);
+  } finally {
+    await admin.from('ai_active_requests').delete().eq('user_id', userId);
+  }
+}
+
 async function handleCorrect(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
   const expressionId = body.expressionId as string | undefined;
   const mode = body.mode as string | undefined;
@@ -264,17 +435,36 @@ async function handleCorrect(admin: ReturnType<typeof createClient>, userId: str
     // COI...) were guessed and often wrong.
     const { data: exprRow } = await admin.from('expressions').select('expression_fr').eq('id', expressionId).eq('user_id', userId).maybeSingle();
     let exercisePromptKo: string | null = null;
+    let exerciseModelAnswer: string | null = null;
+    let exerciseQuestionFr: string | null = null;
     if (exerciseId) {
-      const { data: ex } = await admin.from('writing_exercises').select('prompt_ko').eq('id', exerciseId).eq('user_id', userId).maybeSingle();
+      const { data: ex } = await admin
+        .from('writing_exercises')
+        .select('prompt_ko, model_answer_fr, question_fr')
+        .eq('id', exerciseId)
+        .eq('user_id', userId)
+        .maybeSingle();
       exercisePromptKo = ex?.prompt_ko ?? null;
+      exerciseModelAnswer = ex?.model_answer_fr ?? null;
+      exerciseQuestionFr = ex?.question_fr ?? null;
     }
+    // Speaking: the raw speech-recognition transcript + whether the learner edited it.
+    const speechIn = (body.speech && typeof body.speech === 'object' ? body.speech : null) as Record<string, unknown> | null;
+    const speech = speechIn
+      ? {
+          transcript_raw: typeof speechIn.transcriptRaw === 'string' ? speechIn.transcriptRaw.slice(0, 2000) : null,
+          learner_edited: speechIn.edited === true,
+        }
+      : null;
 
-    const systemPrompt = `You correct a Korean-speaking French learner's (B1~B2) written answer to a practice exercise. Evaluate ONLY what is given -- never fabricate facts about the learner. Multiple different phrasings can be equally correct; NEVER grade by exact string match against any single "expected" sentence. If the answer already conveys the meaning correctly and naturally, set corrected_fr to null -- do not force an unnecessary correction. explanation_ko is a short Korean explanation of the most important issue (or why it's already good); name grammar concepts with standard French terms (subjonctif, infinitif, groupe nominal (GN), proposition subordonnée, accord du participe passé...), explain in Korean. Identify syntactic roles precisely (Sujet, Verbe, COD, COI, complément prépositionnel, complément circonstanciel): e.g. in "se confier à quelqu'un", "à quelqu'un" is a COI, never the subject. When a slot requires a person, say that any noun phrase or pronoun denoting a person works (mon amie, ma sœur, lui...) -- never say a specific person's name is required. grammar_error_tags: short snake_case-ish tags for grammar points that need more practice (e.g. "subjonctif", "penser_a_de"), empty array if none.${targetGrammar ? ` Target grammar for this exercise: ${targetGrammar} -- set target_grammar_used accordingly.` : ' There is no specific target grammar for this exercise -- set target_grammar_used to null.'}`;
+    const systemPrompt = `You correct a Korean-speaking French learner's (B1~B2) written answer to a practice exercise. Evaluate ONLY what is given -- never fabricate facts about the learner. Multiple different phrasings can be equally correct; NEVER grade by exact string match against any single "expected" sentence. If the answer already conveys the meaning correctly and naturally, set corrected_fr to null -- do not force an unnecessary correction. explanation_ko is a short Korean explanation of the most important issue (or why it's already good); name grammar concepts with standard French terms (subjonctif, infinitif, groupe nominal (GN), proposition subordonnée, accord du participe passé...), explain in Korean. Identify syntactic roles precisely (Sujet, Verbe, COD, COI, complément prépositionnel, complément circonstanciel): e.g. in "se confier à quelqu'un", "à quelqu'un" is a COI, never the subject. When a slot requires a person, say that any noun phrase or pronoun denoting a person works (mon amie, ma sœur, lui...) -- never say a specific person's name is required. grammar_error_tags: short snake_case-ish tags for grammar points that need more practice (e.g. "subjonctif", "penser_a_de"), empty array if none.${targetGrammar ? ` Target grammar for this exercise: ${targetGrammar} -- set target_grammar_used accordingly.` : ' There is no specific target grammar for this exercise -- set target_grammar_used to null.'} ${correctionExtraPrompt({ isSpeech: !!speech, modelAnswerFr: exerciseModelAnswer })}`;
     const userPrompt = JSON.stringify({
       saved_expression_fr: exprRow?.expression_fr ?? null,
       exercise_prompt_ko: exercisePromptKo,
+      exercise_question_fr: exerciseQuestionFr,
       target_grammar: targetGrammar,
       learner_answer_fr: userAnswerFr,
+      ...(speech ? { speech } : {}),
     });
 
     const completion = await callOpenAI(systemPrompt, userPrompt, model, CORRECT_RESULT_SCHEMA, 'writing_correction', CORRECT_MAX_OUTPUT_TOKENS);

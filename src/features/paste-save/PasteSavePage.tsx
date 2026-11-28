@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { linkConversationResult } from '@/features/practice/practiceData';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { parsePasteText, markPasteDuplicates, type PasteParsedRow } from '@/lib/pasteParser';
@@ -32,6 +33,10 @@ export default function PasteSavePage() {
   const navigate = useNavigate();
   const { pendingCount } = usePasteOfflineSync();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // ?session=<practice session id>: this paste is a ChatGPT 실전 회화 result for that session's expressions
+  const [params] = useSearchParams();
+  const conversationSessionId = params.get('session');
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
 
   const [text, setText] = useState('');
   const [sourceLabel, setSourceLabel] = useState(() => localStorage.getItem(LAST_SOURCE_KEY) ?? '학교 수업');
@@ -88,6 +93,21 @@ export default function PasteSavePage() {
       rows: newRows,
     });
 
+    if (conversationSessionId && saveResult.stored === 'online') {
+      try {
+        const r = await linkConversationResult(conversationSessionId, {
+          raw: text,
+          savedExpressionIds: saveResult.saved.map((x) => x.expressionId).filter(Boolean),
+          matchedExpressionIds: duplicates.map((d) => d.existingExpressionId).filter((x): x is string => !!x),
+        });
+        setLinkStatus(`실전 회화 결과를 연습 세션(${r.targetCount}개 표현)의 학습 기록에 연결했어요.`);
+      } catch (err) {
+        setLinkStatus(`표현은 저장됐지만 세션 연결에 실패했어요: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } else if (conversationSessionId) {
+      setLinkStatus('오프라인이라 세션 연결은 하지 못했어요 (표현은 대기열에 저장됨).');
+    }
+
     setResult({
       stored: saveResult.stored,
       saved:
@@ -140,6 +160,7 @@ export default function PasteSavePage() {
     return (
       <div className="flex flex-col gap-4 p-5">
         <h1 className="text-lg font-bold">저장 결과</h1>
+        {linkStatus && <p className="rounded-xl bg-indigo-50 p-3 text-sm text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">{linkStatus}</p>}
         <p className="text-base">
           {result.stored === 'offline'
             ? `오프라인 저장 대기 ${result.saved.length}개 · 이미 있음 ${result.duplicates.length}개 · 확인 필요 ${result.needsReview.length}줄`
@@ -241,6 +262,11 @@ export default function PasteSavePage() {
     <div className="flex flex-col gap-4 p-5">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-bold">붙여넣기 저장</h1>
+        {conversationSessionId && (
+          <p className="rounded-xl bg-indigo-50 p-3 text-xs text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300">
+            🗣 ChatGPT 실전 회화 결과 가져오기 — ChatGPT가 마지막에 정리한 "교정된 문장 — 한국어 뜻" 목록을 붙여넣으세요. 저장하면 이 연습 세션의 학습 기록에 함께 연결돼요.
+          </p>
+        )}
         {pendingCount > 0 && <span className="text-xs text-amber-600">오프라인 대기 {pendingCount}건</span>}
       </div>
 

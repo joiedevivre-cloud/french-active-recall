@@ -122,3 +122,34 @@ describe('confirmReviewGrade', () => {
     );
   });
 });
+
+describe('confirmReviewGrade — practice session params (migration 0021)', () => {
+  it('existing callers send exactly the old argument set (no new params)', async () => {
+    rpcMock.mockResolvedValue({ data: [{ attempt_id: 'a1', already_applied: false }], error: null });
+    await confirmReviewGrade('c1', { reviewStateId: 'rs1', expressionId: 'e1', rating: 'good', attemptType: 'writing', newReviewState: fakeNewState });
+    const args = rpcMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(Object.keys(args).some((k) => ['p_apply_fsrs', 'p_session_id', 'p_construction_key', 'p_practice_meta'].includes(k))).toBe(false);
+  });
+
+  it('sends apply_fsrs=false, session, construction and meta when given', async () => {
+    rpcMock.mockResolvedValue({ data: [{ attempt_id: 'a2', already_applied: false }], error: null });
+    await confirmReviewGrade('c2', {
+      reviewStateId: 'rs1',
+      expressionId: 'e1',
+      rating: 'good',
+      attemptType: 'speaking',
+      newReviewState: fakeNewState,
+      applyFsrs: false,
+      sessionId: 's1',
+      constructionKey: 'lutter contre + gn',
+      practiceMeta: { niveau: 3, response_start_ms: 4200 },
+    });
+    const args = rpcMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(args).toMatchObject({
+      p_apply_fsrs: false,
+      p_session_id: 's1',
+      p_construction_key: 'lutter contre + gn',
+      p_practice_meta: { niveau: 3, response_start_ms: 4200 },
+    });
+  });
+});

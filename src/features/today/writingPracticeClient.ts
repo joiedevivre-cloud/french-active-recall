@@ -10,6 +10,11 @@ export interface GeneratedExercise {
   promptFrPattern: string | null;
   scenarioContext: { situation: string; role_ko: string; constraints_ko: string } | null;
   grammarTags: string[];
+  /** v2 (practice sessions) only */
+  modelAnswerFr?: string | null;
+  questionFr?: string | null;
+  situationKo?: string | null;
+  validation?: { passed?: boolean; issue_ko?: string | null } | null;
 }
 
 export interface GenerateOutcome {
@@ -29,6 +34,10 @@ export interface CorrectionResult {
   corrected_fr: string | null;
   explanation_ko: string;
   grammar_error_tags: string[];
+  /** Present on corrections made after migration 0021 / function v2; absent on older stored ones. */
+  criteria?: Record<'respect_consigne' | 'structure_grammaticale' | 'grammaire' | 'vocabulaire' | 'naturel', { level: 'bien' | 'partiel' | 'a_revoir'; note_ko: string }>;
+  stt_suspected_errors?: { heard: string; likely_intended: string; note_ko: string }[];
+  analysis_segments?: { text: string; role: string; label_fr: string; note_ko: string }[];
 }
 
 export interface CorrectOutcome {
@@ -59,11 +68,11 @@ async function describeInvokeError(response: Response | undefined): Promise<stri
 export async function generateExercise(
   expressionId: string,
   mode: WritingMode,
-  options?: { grammarTags?: string[]; forceNew?: boolean; targetPattern?: string | null }
+  options?: { grammarTags?: string[]; forceNew?: boolean; targetPattern?: string | null; v2?: boolean; variation?: string | null }
 ): Promise<GenerateOutcome> {
   try {
     const { data, error, response } = await supabase.functions.invoke('writing-practice', {
-      body: { action: 'generate', expressionId, mode, grammarTags: options?.grammarTags ?? [], forceNew: options?.forceNew ?? false, targetPattern: options?.targetPattern ?? null },
+      body: { action: 'generate', expressionId, mode, grammarTags: options?.grammarTags ?? [], forceNew: options?.forceNew ?? false, targetPattern: options?.targetPattern ?? null, ...(options?.v2 ? { v2: true, variation: options.variation ?? null } : {}) },
     });
     if (error) return { status: 'failed', error: await describeInvokeError(response) };
     if (!data?.ok) return { status: 'failed', error: data?.error ?? 'invalid_response' };
@@ -80,6 +89,7 @@ export async function correctAnswer(input: {
   grammarTags: string[];
   userAnswerFr: string;
   targetGrammar?: string | null;
+  speech?: { transcriptRaw: string; edited: boolean } | null;
 }): Promise<CorrectOutcome> {
   try {
     const { data, error, response } = await supabase.functions.invoke('writing-practice', {

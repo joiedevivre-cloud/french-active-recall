@@ -8,6 +8,12 @@ import LibraryPage from '@/features/library/LibraryPage';
 import ExpressionDetailPage from '@/features/library/ExpressionDetailPage';
 import GrammarPracticePage from '@/features/library/GrammarPracticePage';
 import RandomPracticePage from '@/features/practice/RandomPracticePage';
+import PracticeHomePage from '@/features/practice/PracticeHomePage';
+import PracticeSetupPage from '@/features/practice/PracticeSetupPage';
+import PracticeSessionPage from '@/features/practice/PracticeSessionPage';
+import ConversationPromptPage from '@/features/practice/ConversationPromptPage';
+import PracticeStatsPage from '@/features/practice/PracticeStatsPage';
+import PracticeHistoryPage from '@/features/practice/PracticeHistoryPage';
 import VocabularyListPage from '@/features/vocabulary/VocabularyListPage';
 import VocabularyDetailPage from '@/features/vocabulary/VocabularyDetailPage';
 import MorePage from '@/features/more/MorePage';
@@ -36,7 +42,13 @@ export function AppRoutes() {
                 <Route path="/library" element={<LibraryPage />} />
                 <Route path="/expression/:id" element={<ExpressionDetailPage />} />
                 <Route path="/expression/:id/practice" element={<GrammarPracticePage />} />
-                <Route path="/practice" element={<RandomPracticePage />} />
+                <Route path="/practice" element={<PracticeHomePage />} />
+                <Route path="/practice/random" element={<RandomPracticePage />} />
+                <Route path="/practice/new" element={<PracticeSetupPage />} />
+                <Route path="/practice/session/:id" element={<PracticeSessionPage />} />
+                <Route path="/practice/conversation" element={<ConversationPromptPage />} />
+                <Route path="/practice/stats" element={<PracticeStatsPage />} />
+                <Route path="/practice/history" element={<PracticeHistoryPage />} />
                 <Route path="/vocabulary" element={<VocabularyListPage />} />
                 <Route path="/vocabulary/:lemmaId" element={<VocabularyDetailPage />} />
                 <Route path="/more" element={<MorePage />} />

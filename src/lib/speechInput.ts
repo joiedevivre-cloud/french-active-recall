@@ -59,3 +59,67 @@ export function startSpeechInput(onResult: (text: string) => void, onError: (mes
 
   return { stop: () => recognition.stop() };
 }
+
+/** Korean message for a SpeechRecognition / getUserMedia error code. */
+export function describeSpeechError(code: string): string {
+  if (/not-allowed|NotAllowed|permission|service-not-allowed/i.test(code)) return '마이크 권한이 거부됐어요. 브라우저 설정에서 마이크를 허용하거나, 아래에 직접 입력해 주세요.';
+  if (/no-speech/i.test(code)) return '말소리가 들리지 않았어요. 다시 녹음해 보세요.';
+  if (/network/i.test(code)) return '음성 인식 서버에 연결하지 못했어요(네트워크). 녹음은 들어볼 수 있고, 문장은 직접 입력해 주세요.';
+  if (/audio-capture|NotFound/i.test(code)) return '마이크를 찾지 못했어요.';
+  if (/not_supported/i.test(code)) return '이 브라우저는 음성 인식을 지원하지 않아요. 직접 입력해 주세요.';
+  return `음성 인식 오류(${code}). 다시 녹음하거나 직접 입력해 주세요.`;
+}
+
+export interface ContinuousSpeechHandle {
+  stop: () => void;
+}
+
+/**
+ * Continuous fr-FR recognition for the practice speaking mode: keeps
+ * listening until stop() (so a learner can pause mid-sentence), reports
+ * interim text live and the final full transcript on end.
+ */
+export function startContinuousSpeech(handlers: {
+  onInterim: (text: string) => void;
+  onFinal: (text: string) => void;
+  onError: (code: string) => void;
+}): ContinuousSpeechHandle | null {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) {
+    handlers.onError('speech_recognition_not_supported');
+    return null;
+  }
+  const rec = new Ctor();
+  rec.lang = 'fr-FR';
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  let finalText = '';
+  let stoppedByUser = false;
+  rec.onresult = (event: any) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const r = event.results[i];
+      if (r.isFinal) finalText += (finalText ? ' ' : '') + r[0].transcript.trim();
+      else interim += r[0].transcript;
+    }
+    handlers.onInterim((finalText + ' ' + interim).trim());
+  };
+  rec.onerror = (event: any) => {
+    if (event?.error === 'aborted' && stoppedByUser) return;
+    handlers.onError(event?.error ?? 'speech_recognition_error');
+  };
+  rec.onend = () => handlers.onFinal(finalText.trim());
+  try {
+    rec.start();
+  } catch (err) {
+    handlers.onError(err instanceof Error ? err.message : 'speech_recognition_start_failed');
+    return null;
+  }
+  return {
+    stop: () => {
+      stoppedByUser = true;
+      rec.stop();
+    },
+  };
+}

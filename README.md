@@ -491,6 +491,18 @@ Editor(또는 `supabase db push`)에서 직접 실행한다 — 자동으로 적
     - 데이터 삭제 없음. **프론트 배포(main push)와 `writing-practice` 배포 전에 실행** —
       표현 상세 화면이 새 컬럼을 조회하므로 순서가 바뀌면 상세 화면이 오류남
 
+21. `0021_practice_sessions.sql` — 문장 만들기·말하기 훈련(/practice):
+    - 신규 `practice_sessions`(선택한 표현·설정·문제별 진행 상태·실전 회화 결과 로그) — 중간 종료/새로고침 후 이어하기
+    - `review_attempts`에 `session_id`, `construction_key`(표현 ID + 이것 = 문법 구조 ID), `practice_meta`
+      (Niveau, 힌트, 답변 시작 시간, 음성 인식 원문, 모범 답안, 다음 복습일…), `fsrs_applied` 추가.
+      표현별·문법 구조별 통계는 별도 테이블 없이 이 기록에서 계산
+    - `writing_exercises`에 `model_answer_fr`, `question_fr`, `situation_ko`, `validation`(생성 후 검증 결과) 추가
+    - `confirm_review_grade`에 기본값 있는 인자 4개 추가(`p_apply_fsrs` 등) — 기존 호출은 동작 동일.
+      같은 세션에서 같은 표현을 여러 번 맞혀도 복습 일정은 첫 번째 결과만 반영(나머지는 기록만)
+    - 데이터 삭제 없음. **프론트 배포와 `writing-practice` 배포 전에 실행**
+    - 원격 DB의 마이그레이션 이력 테이블이 비어 있으므로 `supabase db push` 금지(0001부터 재실행됨).
+      SQL Editor 또는 `supabase db query --file`로 이 파일만 실행
+
 ## Edge Function 배포
 
 ```bash

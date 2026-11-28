@@ -7,7 +7,7 @@ import { isAdminSession } from '@/lib/isAdmin';
 const ITEMS: { to: string; icon: string; label: string; desc?: string }[] = [
   { to: '/settings', icon: '⚙️', label: '설정' },
   { to: '/ai-chat', icon: '💬', label: 'AI 대화' },
-  { to: '/practice', icon: '🎲', label: '랜덤 문장 만들기', desc: '표현장 표현으로 작문 연습' },
+  { to: '/practice', icon: '🎯', label: '문장 만들기 · 말하기 훈련', desc: '표현 선택 · 랜덤 · 작문/말하기 · 실전 회화 · 기록' },
   { to: '/today', icon: '✍️', label: '오늘의 학습', desc: '복습 + 작문·말하기' },
   { to: '/dashboard', icon: '📊', label: '대시보드' },
   { to: '/class-mode', icon: '🏫', label: '수업 모드' },

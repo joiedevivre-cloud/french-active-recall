@@ -47,7 +47,12 @@ export default function RandomPracticePage() {
 
   return (
     <div className="flex flex-col gap-4 p-5">
-      <h1 className="text-lg font-bold">🎲 랜덤 문장 만들기</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-bold">🎲 랜덤 문장 만들기</h1>
+        <Link to="/practice" className="text-sm text-slate-400">
+          ← 연습 홈
+        </Link>
+      </div>
 
       {isLoading && <p className="text-sm text-slate-400">표현장을 불러오는 중...</p>}
       {error && <p className="text-sm text-red-500">표현을 불러오지 못했습니다: {(error as Error).message}</p>}

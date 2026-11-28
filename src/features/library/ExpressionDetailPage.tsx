@@ -14,6 +14,7 @@ import {
 import { applyAnalysisResult, markAnalyzing } from '@/features/ai-batch/applyAnalysisResult';
 import { effectiveAnalysisState } from '@/features/ai-batch/staleAnalysis';
 import { analyzeLemmaBatch } from '@/features/vocabulary/lemmaClient';
+import { ExpressionPracticeSection } from '@/features/practice/ExpressionPracticeSection';
 import { FollowupHistory, StudyMetaCard, type StudyMetaView } from '@/features/review/followup/FollowupHistory';
 import {
   complementLabelFr,
@@ -195,6 +196,8 @@ export default function ExpressionDetailPage() {
       <p className="text-xs text-slate-400">
         출처: {expr.source_label ?? expr.source_type} · 마지막 AI 분석: {expr.analyzed_at ? new Date(expr.analyzed_at).toLocaleString('ko-KR') : '없음'}
       </p>
+
+      <ExpressionPracticeSection expressionId={expr.id} />
 
       {expr.study_meta && (
         <StudyMetaCard sentenceFr={expr.expression_fr} meaningKo={expr.meaning_ko} meta={expr.study_meta} originExpressionId={expr.origin_expression_id} />
