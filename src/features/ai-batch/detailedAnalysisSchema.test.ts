@@ -143,3 +143,26 @@ describe('detailed-v3 schema', () => {
     expect(DETAILED_RESULT_ITEM_SCHEMA.required).toContain('structure_components');
   });
 });
+
+describe('detailed-v4 schema (additive)', () => {
+  it('grammar points add category/definition/nuance/level/pronoun transformation, v3 fields kept', () => {
+    for (const key of ['category_fr', 'definition_fr', 'nuance_ko', 'cefr_level', 'pronoun_transformation']) {
+      expect(GRAMMAR_POINT_SCHEMA.required).toContain(key);
+    }
+    for (const key of ['pattern', 'meaning', 'example', 'meaning_ko', 'required_complement', 'mood_requirement', 'preposition_rule', 'form_in_sentence', 'incorrect_example', 'alternatives', 'learning_tips']) {
+      expect(GRAMMAR_POINT_SCHEMA.required).toContain(key);
+    }
+    expect(GRAMMAR_POINT_SCHEMA.properties.pronoun_transformation.type).toEqual(['object', 'null']);
+  });
+
+  it('example sentences keep fr/ko and add structure + level; key_word_uses is nullable', () => {
+    const ex = (DETAILED_RESULT_ITEM_SCHEMA.properties.example_sentences as any).items;
+    expect(ex.required).toEqual(['fr', 'ko', 'structure_fr', 'cefr_level']);
+    expect((DETAILED_RESULT_ITEM_SCHEMA.properties as any).key_word_uses.type).toEqual(['object', 'null']);
+  });
+
+  it('v4 does not raise the output cap without measurement (still 5700 for one sentence)', () => {
+    expect(computeMaxOutputTokens(MAX_DETAILED_SENTENCES, 8000, true)).toBe(5700);
+    expect(MAX_DETAILED_OUTPUT_TOKENS).toBe(8000);
+  });
+});

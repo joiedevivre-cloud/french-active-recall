@@ -13,6 +13,10 @@ import {
   LIGHT_RESULT_ITEM_SCHEMA,
   STRUCTURE_COMPONENT_SCHEMA,
   VOCABULARY_ITEM_SCHEMA,
+  PRONOUN_TRANSFORMATION_SCHEMA,
+  EXAMPLE_SENTENCE_SCHEMA,
+  KEY_WORD_USES_SCHEMA,
+  KEY_WORD_USE_SCHEMA,
 } from '../../../supabase/functions/_shared/detailedAnalysisSchema';
 import { DETAILED_ANALYSIS_VERSION } from '@/features/ai-batch/applyAnalysisResult';
 
@@ -91,5 +95,63 @@ describe('false-error and contradiction rules are in the prompt', () => {
     for (const p of ['continuer à', 'se rendre compte que', 'se mettre à', 'malgré', 'bien que', 'même si', 'pourtant', 'en dépit de']) {
       expect(DETAILED_SYSTEM_PROMPT_EXTRA, p).toContain(p);
     }
+  });
+});
+
+describe('detailed-v4 additions (multi-construction, accuracy, examples, pronouns, key word)', () => {
+  it('describes every new nested v4 field', () => {
+    for (const key of [
+      ...PRONOUN_TRANSFORMATION_SCHEMA.required,
+      ...EXAMPLE_SENTENCE_SCHEMA.required,
+      ...KEY_WORD_USES_SCHEMA.required,
+      ...KEY_WORD_USE_SCHEMA.required,
+    ]) {
+      expect(mentions(DETAILED_SYSTEM_PROMPT_EXTRA, key), key).toBe(true);
+    }
+  });
+
+  it('asks for one card per learnable construction, with the spec example', () => {
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('1 to 4');
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('répondre à + groupe nominal (GN)');
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('One construction per card');
+  });
+
+  it('forbids narrowing a construction\'s range of use (prendre la peine de)', () => {
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toMatch(/Never restrict it to a narrower context than real usage/);
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('Merci d\'avoir pris la peine de');
+  });
+
+  it('asks for 5-6 varied examples and forbids forcing a structure', () => {
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('5 to 6');
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).not.toContain('EXACTLY 2');
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('never force a tense or structure');
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('Changing only the subject or the noun is NOT a new variation');
+  });
+
+  it('only offers a pronoun transformation when natural', () => {
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain("Elle prend la peine d'y répondre.");
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toMatch(/pronoun_transformation: ONLY when/);
+    expect(DETAILED_SYSTEM_PROMPT_EXTRA).toContain('Never force it.');
+  });
+
+  it('keeps every v3 instruction (additive change)', () => {
+    for (const s of [
+      'core_pattern: FIND THIS FIRST',
+      'structure_components: 2 to 7',
+      'sentence_structure: ONLY if',
+      'incorrect_example: {fr, reason_ko}',
+      'alternatives: 0 to 4',
+      'learning_tips: 0 to 2',
+      'sentence_error: ONLY a real error',
+      'common_mistakes: 0 to 3',
+      'similar_expressions: 0 to 3',
+    ]) {
+      expect(DETAILED_SYSTEM_PROMPT_EXTRA, s).toContain(s);
+    }
+  });
+
+  it('"AI 분석" and "AI 다시 분석" share one prompt: detailed prompt is deterministic for one sentence', () => {
+    expect(buildSystemPrompt(1, true)).toBe(buildSystemPrompt(1, true));
+    expect(DETAILED_PROMPT_VERSION).toBe('detailed-v4');
   });
 });

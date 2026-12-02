@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "import:csv": "tsx scripts/import-csv.ts",
-    "backfill:analysis": "tsx scripts/backfill-analysis.ts"
+    "backfill:analysis": "tsx scripts/backfill-analysis.ts",
+    "eval:analysis": "tsx scripts/eval-detailed-analysis.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.0.0",

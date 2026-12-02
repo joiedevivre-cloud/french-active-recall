@@ -10,13 +10,19 @@ import {
   type CorePattern,
   type GrammarPoint,
   type StructureComponent,
+  type ExampleSentence,
+  type KeyWordUses,
 } from '@/features/ai-batch/aiBatchClient';
 import { applyAnalysisResult, markAnalyzing } from '@/features/ai-batch/applyAnalysisResult';
 import { effectiveAnalysisState } from '@/features/ai-batch/staleAnalysis';
 import { analyzeLemmaBatch } from '@/features/vocabulary/lemmaClient';
 import { ExpressionPracticeSection } from '@/features/practice/ExpressionPracticeSection';
 import { FollowupHistory, StudyMetaCard, type StudyMetaView } from '@/features/review/followup/FollowupHistory';
+import { YouglishSearch } from '@/components/YouglishSearch';
+import { ManualDetailedAnalysisPanel } from '@/features/ai-batch/ManualDetailedAnalysisPanel';
+import { youglishCandidates } from '@/lib/youglish';
 import {
+  compoundGloss,
   complementLabelFr,
   complementLabelKo,
   koGlossFor,
@@ -44,7 +50,8 @@ interface DetailedAnalysisData {
   vocabulary: VocabularyItem[];
   common_mistakes: string[];
   similar_expressions: { a: string; b: string; difference: string }[];
-  example_sentences: { fr: string; ko: string }[];
+  example_sentences: ExampleSentence[]; // structure_fr / cefr_level: v4 only
+  key_word_uses?: KeyWordUses | null; // v4 only
 }
 
 interface ExpressionDetailRow {
@@ -265,6 +272,8 @@ export default function ExpressionDetailPage() {
         {analysisError && <p className="mt-1 text-xs text-red-500">분석 실패: {analysisError}</p>}
       </div>
 
+      <ManualDetailedAnalysisPanel expressionId={expr.id} sentence={expr.expression_fr} onSaved={invalidate} />
+
       {!analysis && (
         <p className="text-sm text-slate-400">아직 상세 분석이 없습니다. 위 버튼을 눌러 생성하세요 (원문은 이미 확인 가능합니다).</p>
       )}
@@ -291,6 +300,14 @@ export default function ExpressionDetailPage() {
               </p>
               <p className="mt-1 text-sm text-slate-500">문장 속 형태: {analysis.core_pattern.matched_form}</p>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{analysis.core_pattern.explanation_ko}</p>
+              <div className="mt-2">
+                <YouglishSearch
+                  queries={youglishCandidates(analysis.core_pattern.pattern, {
+                    forms: [analysis.core_pattern.matched_form],
+                    sentences: [expr.expression_fr, ...analysis.example_sentences.map((ex) => ex.fr)],
+                  })}
+                />
+              </div>
             </section>
           )}
 
@@ -347,6 +364,7 @@ export default function ExpressionDetailPage() {
                   <GrammarPointCard
                     key={i}
                     gp={gp}
+                    sentences={[expr.expression_fr, ...(i === 0 ? analysis.example_sentences.map((ex) => ex.fr) : [])]}
                     onPractice={() => navigate(`/expression/${expr.id}/practice?pattern=${encodeURIComponent(gp.pattern)}`)}
                   />
                 ))}
@@ -374,6 +392,7 @@ export default function ExpressionDetailPage() {
                       </p>
                       {v.sentence_error && <p className="text-xs text-red-500">⚠ 이 문장의 오류: {v.sentence_error}</p>}
                       {learningPoint && <p className="text-xs text-slate-500">💡 학습 포인트: {learningPoint}</p>}
+                      <YouglishSearch queries={youglishCandidates(v.infinitive || v.word, { forms: [v.word] })} />
                     </li>
                   );
                 })}
@@ -404,6 +423,10 @@ export default function ExpressionDetailPage() {
                       {s.a} / {s.b}
                     </span>
                     <p className="text-slate-500">{s.difference}</p>
+                    <span className="flex gap-3">
+                      <YouglishSearch queries={youglishCandidates(s.a)} />
+                      <YouglishSearch queries={youglishCandidates(s.b)} />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -417,14 +440,52 @@ export default function ExpressionDetailPage() {
               <ul className="flex flex-col gap-2">
                 {analysis.example_sentences.map((ex, i) => (
                   <li key={i} className="text-sm">
-                    <button onClick={() => speak(ex.fr)} className="font-medium">
+                    {(ex.structure_fr || ex.cefr_level) && (
+                      <p className="text-xs text-blue-600 dark:text-blue-400">
+                        {ex.structure_fr}
+                        {compoundGloss(ex.structure_fr) && <span className="text-slate-400"> ({compoundGloss(ex.structure_fr)})</span>}
+                        {ex.cefr_level && <span className="ml-1 text-slate-400">· {ex.cefr_level}</span>}
+                      </p>
+                    )}
+                    <button onClick={() => speak(ex.fr)} className="text-left font-medium">
                       🔊 {ex.fr}
                     </button>
                     <p className="text-slate-500">{ex.ko}</p>
+                    <YouglishSearch queries={exampleQueries(analysis.core_pattern?.pattern ?? analysis.grammar_points[0]?.pattern, ex.fr)} />
                   </li>
                 ))}
               </ul>
             </section>
+          )}
+
+          {/* 핵심 단어의 다양한 쓰임 (v4) -- 표시 전용, 단어장(lemma_usages)에는 저장하지 않음 */}
+          {analysis.key_word_uses && analysis.key_word_uses.uses.length > 0 && (
+            <details className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+              <summary className="text-sm font-bold">
+                핵심 단어의 다양한 쓰임 — <span className="italic">{analysis.key_word_uses.word}</span>
+              </summary>
+              <ul className="mt-2 flex flex-col gap-3">
+                {analysis.key_word_uses.uses.map((u, i) => (
+                  <li key={i} className="text-sm">
+                    <p>
+                      <span className="font-medium italic">{u.expression}</span>
+                      {u.construction && u.construction !== u.expression && (
+                        <span className="ml-1 text-xs text-blue-600 dark:text-blue-400">{u.construction}</span>
+                      )}
+                    </p>
+                    <p className="text-slate-500">{u.meaning_ko}</p>
+                    {u.nuance_ko && <p className="text-xs text-slate-500">{u.nuance_ko}</p>}
+                    {u.example_fr && (
+                      <button onClick={() => speak(u.example_fr)} className="mt-0.5 text-left italic">
+                        🔊 {u.example_fr}
+                      </button>
+                    )}
+                    {u.example_ko && <p className="text-xs text-slate-400">{u.example_ko}</p>}
+                    <YouglishSearch queries={youglishCandidates(u.construction || u.expression, { forms: [u.expression], sentences: [u.example_fr] })} />
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
         </>
       )}
@@ -433,6 +494,12 @@ export default function ExpressionDetailPage() {
       <FollowupHistory expressionId={expr.id} />
     </div>
   );
+}
+
+/** For an applied example, the form actually used in it comes first, then the base form. */
+function exampleQueries(pattern: string | undefined, sentence: string): string[] {
+  const [base, ...realized] = youglishCandidates(pattern, { sentences: [sentence] });
+  return base ? [...realized, base] : [];
 }
 
 function Row({ label, gloss, value }: { label: string; gloss?: string; value: string }) {
@@ -453,20 +520,33 @@ function Row({ label, gloss, value }: { label: string; gloss?: string; value: st
  * legacy (detailed-v1/v2) grammar point -- pattern/meaning/example only --
  * renders as before, just without the new rows.
  */
-function GrammarPointCard({ gp, onPractice }: { gp: GrammarPoint; onPractice: () => void }) {
+function GrammarPointCard({ gp, sentences, onPractice }: { gp: GrammarPoint; sentences: string[]; onPractice: () => void }) {
   const complementFr = complementLabelFr(gp.required_complement, gp.mood_requirement);
   const complementKo = complementLabelKo(gp.required_complement, gp.mood_requirement);
   const alternatives = gp.alternatives ?? [];
   return (
     <li className="flex flex-col gap-1">
-      <p className="text-xs text-slate-400">Construction grammaticale</p>
+      <p className="text-xs text-slate-400">
+        Construction grammaticale
+        {gp.cefr_level && <span className="ml-1 rounded-full bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">{gp.cefr_level}</span>}
+      </p>
       <p className="font-medium italic">
         {gp.pattern}
         {gp.meaning_ko && <span className="text-sm not-italic text-slate-500"> — {gp.meaning_ko}</span>}
       </p>
+      {gp.definition_fr && <p className="text-sm italic text-slate-600 dark:text-slate-300">« {gp.definition_fr} »</p>}
 
-      {(complementFr || gp.preposition_rule || gp.form_in_sentence) && (
+      {(gp.category_fr || complementFr || gp.preposition_rule || gp.form_in_sentence) && (
         <dl className="mt-1 flex flex-col gap-0.5 text-sm">
+          {gp.category_fr && (
+            <div className="flex gap-2">
+              <dt className="w-24 shrink-0 text-slate-400">Catégorie</dt>
+              <dd>
+                {gp.category_fr}
+                {compoundGloss(gp.category_fr) && <span className="text-xs text-slate-400"> ({compoundGloss(gp.category_fr)})</span>}
+              </dd>
+            </div>
+          )}
           {complementFr && (
             <div className="flex gap-2">
               <dt className="w-24 shrink-0 text-slate-400">뒤에 오는 요소</dt>
@@ -492,12 +572,34 @@ function GrammarPointCard({ gp, onPractice }: { gp: GrammarPoint; onPractice: ()
       )}
 
       <p className="text-sm text-slate-500">{gp.meaning}</p>
+      {gp.nuance_ko && (
+        <p className="text-sm text-slate-500">
+          <span className="text-xs text-slate-400">Nuance · </span>
+          {gp.nuance_ko}
+        </p>
+      )}
       {gp.example && <p className="text-sm italic text-green-700 dark:text-green-400">✓ {gp.example}</p>}
       {gp.incorrect_example && (
         <p className="text-sm">
           <span className="italic text-red-500 line-through decoration-1">✗ {gp.incorrect_example.fr}</span>
           <span className="block text-xs text-slate-500">{gp.incorrect_example.reason_ko}</span>
         </p>
+      )}
+      {gp.pronoun_transformation && (
+        <div className="mt-1 rounded-xl bg-slate-50 p-3 text-sm dark:bg-slate-900">
+          <p className="text-xs text-slate-400">
+            대명사 변환 · {gp.pronoun_transformation.pronoun_type_fr}
+            {compoundGloss(gp.pronoun_transformation.pronoun_type_fr) && <> ({compoundGloss(gp.pronoun_transformation.pronoun_type_fr)})</>}
+          </p>
+          <p>
+            <span className="text-slate-500">{gp.pronoun_transformation.replaced_text}</span> →{' '}
+            <span className="font-medium">{gp.pronoun_transformation.pronoun}</span>
+          </p>
+          <button onClick={() => speak(gp.pronoun_transformation!.transformed_sentence)} className="mt-0.5 text-left italic">
+            🔊 {gp.pronoun_transformation.transformed_sentence}
+          </button>
+          {gp.pronoun_transformation.rule_ko && <p className="text-xs text-slate-500">{gp.pronoun_transformation.rule_ko}</p>}
+        </div>
       )}
       {(gp.learning_tips ?? []).map((tip, i) => (
         <p key={i} className="text-xs text-slate-500">
@@ -525,6 +627,7 @@ function GrammarPointCard({ gp, onPractice }: { gp: GrammarPoint; onPractice: ()
                     🔊 {alt.rewritten_sentence}
                   </button>
                   <p className="text-xs text-slate-500">{alt.nuance_ko}</p>
+                  <YouglishSearch queries={youglishCandidates(alt.construction || alt.expression, { forms: [alt.expression], sentences: [alt.rewritten_sentence] })} />
                 </li>
               );
             })}
@@ -532,12 +635,20 @@ function GrammarPointCard({ gp, onPractice }: { gp: GrammarPoint; onPractice: ()
         </details>
       )}
 
-      <button
-        onClick={onPractice}
-        className="mt-1 self-start rounded-full border border-blue-300 px-3 py-1 text-xs text-blue-600 dark:border-blue-800 dark:text-blue-400"
-      >
-        ✍️ 이 문법으로 문장 만들기
-      </button>
+      <div className="mt-1 flex flex-wrap items-start gap-3">
+        <button
+          onClick={onPractice}
+          className="rounded-full border border-blue-300 px-3 py-1 text-xs text-blue-600 dark:border-blue-800 dark:text-blue-400"
+        >
+          ✍️ 이 문법으로 문장 만들기
+        </button>
+        <YouglishSearch
+          queries={youglishCandidates(gp.pattern, {
+            forms: [gp.form_in_sentence],
+            sentences: [...sentences, gp.example, gp.pronoun_transformation?.transformed_sentence],
+          })}
+        />
+      </div>
     </li>
   );
 }

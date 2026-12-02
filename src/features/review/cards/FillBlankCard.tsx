@@ -2,10 +2,13 @@ import { useState } from 'react';
 import type { DbRating } from '@/lib/fsrs';
 import { normalizeFr } from '@/lib/normalizeFr';
 import { RatingButtons } from '@/features/review/cards/RatingButtons';
+import { YouglishSearch } from '@/components/YouglishSearch';
 
 interface FillBlankCardProps {
   expressionFr: string;
   exampleSentence: string;
+  /** Shown on the back of the card (flashcardYouglishQueries). */
+  youglishQueries?: string[];
   onRate: (rating: DbRating, hintUsed: boolean, responseTimeMs: number) => void;
 }
 
@@ -16,7 +19,7 @@ function buildBlankedSentence(sentence: string, target: string): string {
   return sentence.slice(0, index) + blank + sentence.slice(index + target.length);
 }
 
-export function FillBlankCard({ expressionFr, exampleSentence, onRate }: FillBlankCardProps) {
+export function FillBlankCard({ expressionFr, exampleSentence, youglishQueries = [], onRate }: FillBlankCardProps) {
   const [answer, setAnswer] = useState('');
   const [checked, setChecked] = useState(false);
   const [startedAt] = useState(() => Date.now());
@@ -48,6 +51,11 @@ export function FillBlankCard({ expressionFr, exampleSentence, onRate }: FillBla
           <p className={`text-center text-lg font-semibold ${isCorrect ? 'text-green-600' : 'text-red-500'}`}>
             정답: {expressionFr}
           </p>
+          {youglishQueries.length > 0 && (
+            <div className="flex justify-center">
+              <YouglishSearch queries={youglishQueries} />
+            </div>
+          )}
           <RatingButtons onRate={(rating) => onRate(rating, false, Date.now() - startedAt)} />
         </>
       )}

@@ -11,7 +11,11 @@ import { guardDetailedResult } from '@/features/ai-batch/detailedAnalysisGuard';
 // + alternatives), structure_components, sentence_error vs learning_point,
 // French grammar terminology. Must match DETAILED_PROMPT_VERSION in
 // supabase/functions/_shared/prompts/detailedAnalysis.ts.
-export const DETAILED_ANALYSIS_VERSION = 'detailed-v3';
+// v4: per-card category/definition/nuance/CECRL/pronoun transformation,
+// 5-6 example sentences with structure + level, key_word_uses. All stored
+// inside the existing detailed_analysis jsonb -- no migration; v1-v3 rows
+// keep rendering because every v4 field is optional in the UI.
+export const DETAILED_ANALYSIS_VERSION = 'detailed-v4';
 
 function isDetailedResult(result: BatchItemResult | DetailedBatchItemResult): result is DetailedBatchItemResult {
   return 'sentence_structure' in result;
@@ -72,19 +76,20 @@ export async function applyAnalysisResult(
     update.meaning_ko = result.meaning_ko;
   }
 
-  if (isDetailedResult(result)) {
-    // Drop self-contradicting claims (e.g. an error warning on a correct
-    // sentence) before they are cached -- see detailedAnalysisGuard.ts.
-    const guarded = guardDetailedResult(result);
+  // Drop self-contradicting claims (e.g. an error warning on a correct
+  // sentence) before they are cached -- see detailedAnalysisGuard.ts.
+  const guarded = isDetailedResult(result) ? guardDetailedResult(result) : null;
+  if (guarded) {
     update.detailed_analysis = {
       core_pattern: guarded.core_pattern,
       sentence_structure: guarded.sentence_structure,
       structure_components: guarded.structure_components ?? [],
       grammar_points: guarded.grammar_points,
       vocabulary: guarded.vocabulary,
-      common_mistakes: result.common_mistakes,
-      similar_expressions: result.similar_expressions,
-      example_sentences: result.example_sentences,
+      common_mistakes: guarded.common_mistakes,
+      similar_expressions: guarded.similar_expressions,
+      example_sentences: guarded.example_sentences,
+      key_word_uses: guarded.key_word_uses ?? null,
     };
     update.analyzed_at = new Date().toISOString();
     update.analysis_version = DETAILED_ANALYSIS_VERSION;
@@ -95,8 +100,8 @@ export async function applyAnalysisResult(
   // expression_examples still gets ONE representative example (used by
   // TodayReview's fill-in-the-blank card) regardless of detailed mode --
   // detailed's example_sentences[0] doubles as that representative example.
-  const exampleFr = isDetailedResult(result) ? result.example_sentences[0]?.fr ?? result.example_fr : result.example_fr;
-  const exampleKo = isDetailedResult(result) ? result.example_sentences[0]?.ko ?? result.example_translation_ko : result.example_translation_ko;
+  const exampleFr = guarded ? guarded.example_sentences[0]?.fr ?? result.example_fr : result.example_fr;
+  const exampleKo = guarded ? guarded.example_sentences[0]?.ko ?? result.example_translation_ko : result.example_translation_ko;
   if (!exampleFr) return;
 
   // No client-side idempotency key on expression_examples -- check-then-write

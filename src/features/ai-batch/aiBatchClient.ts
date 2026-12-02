@@ -81,6 +81,48 @@ export interface GrammarPoint {
   incorrect_example?: { fr: string; reason_ko: string } | null;
   alternatives?: GrammarAlternative[];
   learning_tips?: string[];
+  /** v4: Catégorie grammaticale (e.g. "locution verbale"). */
+  category_fr?: string;
+  /** v4: Définition en français. */
+  definition_fr?: string;
+  /** v4: nuance + full real range of use (Korean). */
+  nuance_ko?: string;
+  /** v4: estimated CECRL level of this construction. */
+  cefr_level?: CefrLevel;
+  /** v4: y/en/le/lui... rewrite of THIS sentence, or null when none is natural. */
+  pronoun_transformation?: PronounTransformation | null;
+}
+
+export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+
+/** v4: "à la question → y" (pronom adverbial). */
+export interface PronounTransformation {
+  transformed_sentence: string;
+  replaced_text: string;
+  pronoun: string;
+  pronoun_type_fr: string;
+  rule_ko: string;
+}
+
+/** v4: structure_fr / cefr_level are absent on v1-v3 rows. */
+export interface ExampleSentence {
+  fr: string;
+  ko: string;
+  structure_fr?: string;
+  cefr_level?: CefrLevel;
+}
+
+/** v4: other common expressions built on the sentence's key word (display only). */
+export interface KeyWordUses {
+  word: string;
+  uses: {
+    expression: string;
+    construction: string;
+    meaning_ko: string;
+    nuance_ko: string;
+    example_fr: string;
+    example_ko: string;
+  }[];
 }
 
 /** v3: one grammatical relation in the sentence; multi-word units stay one component. */
@@ -118,7 +160,8 @@ export interface DetailedBatchItemResult extends BatchItemResult {
   vocabulary: VocabularyItem[];
   common_mistakes: string[];
   similar_expressions: { a: string; b: string; difference: string }[];
-  example_sentences: { fr: string; ko: string }[];
+  example_sentences: ExampleSentence[];
+  key_word_uses?: KeyWordUses | null; // v4
 }
 
 export interface AiBatchChunkResult {

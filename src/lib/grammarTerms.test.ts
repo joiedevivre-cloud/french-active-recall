@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compoundGloss,
   complementLabelFr,
   complementLabelKo,
   grammarTagFromPattern,
@@ -89,5 +90,19 @@ describe('grammarTagFromPattern (one grammar_skills row per construction)', () =
 
   it('keeps different constructions apart', () => {
     expect(grammarTagFromPattern('bien que + proposition au subjonctif')).not.toBe(grammarTagFromPattern('même si + proposition à l’indicatif'));
+  });
+});
+
+describe('compoundGloss (v4 example structure labels)', () => {
+  it('glosses each known segment and keeps unknown ones', () => {
+    expect(compoundGloss('Conditionnel passé')).toBe('조건법 과거');
+    expect(compoundGloss('Passé composé + négation (ne... même pas)')).toBe('복합과거 + 부정문');
+    expect(compoundGloss('Si + imparfait, conditionnel présent')).toBe('Si + 반과거 + 조건법 현재');
+    expect(compoundGloss('Pronom adverbial (y)')).toBe('부사적 대명사(y, en)');
+  });
+
+  it('returns null when nothing is a known term', () => {
+    expect(compoundGloss('quelque chose')).toBeNull();
+    expect(compoundGloss(null)).toBeNull();
   });
 });

@@ -28,6 +28,11 @@ export const TOKENS_PER_ITEM_ESTIMATE = 350;
 // alternatives per grammar point, structure_components, sentence_error /
 // learning_point split): roughly 2.5x the v2 output for a typical B1
 // sentence. Still exactly one sentence per request.
+//
+// detailed-v4 deliberately does NOT raise this (yet): the limit is changed
+// only from measured output_tokens -- run scripts/eval-detailed-analysis.ts
+// (reports p50/max output tokens and any finish_reason=length) and size it
+// from that, still within MAX_DETAILED_OUTPUT_TOKENS and the DB ceiling.
 export const DETAILED_TOKENS_PER_ITEM_ESTIMATE = 5500;
 export const OUTPUT_TOKEN_OVERHEAD = 200;
 // Light/bulk ceiling (unchanged).
@@ -212,6 +217,24 @@ export const STRUCTURE_COMPONENT_SCHEMA = {
 // (= `example`) and an incorrect one, plus alternatives that say the same
 // thing with a different construction. pattern/meaning/example keep their
 // v1/v2 meaning so legacy rows and new ones share one renderer.
+export const CEFR_ENUM = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+
+// v4: "Elle prend la peine de répondre à la question." -> "Elle prend la
+// peine d'y répondre." -- only when a complement of the card's construction
+// can really be pronominalized (null otherwise, never forced).
+export const PRONOUN_TRANSFORMATION_SCHEMA = {
+  type: ['object', 'null'],
+  properties: {
+    transformed_sentence: { type: 'string' },
+    replaced_text: { type: 'string' },
+    pronoun: { type: 'string' },
+    pronoun_type_fr: { type: 'string' },
+    rule_ko: { type: 'string' },
+  },
+  required: ['transformed_sentence', 'replaced_text', 'pronoun', 'pronoun_type_fr', 'rule_ko'],
+  additionalProperties: false,
+};
+
 export const GRAMMAR_POINT_SCHEMA = {
   type: 'object',
   properties: {
@@ -226,10 +249,17 @@ export const GRAMMAR_POINT_SCHEMA = {
     incorrect_example: INCORRECT_EXAMPLE_SCHEMA,
     alternatives: { type: 'array', items: ALTERNATIVE_SCHEMA },
     learning_tips: { type: 'array', items: { type: 'string' } },
+    // v4 (optional when rendering -- v1-v3 rows don't have them)
+    category_fr: { type: 'string' },
+    definition_fr: { type: 'string' },
+    nuance_ko: { type: 'string' },
+    cefr_level: { type: 'string', enum: CEFR_ENUM },
+    pronoun_transformation: PRONOUN_TRANSFORMATION_SCHEMA,
   },
   required: [
     'pattern', 'meaning', 'example', 'meaning_ko', 'required_complement', 'mood_requirement',
     'preposition_rule', 'form_in_sentence', 'incorrect_example', 'alternatives', 'learning_tips',
+    'category_fr', 'definition_fr', 'nuance_ko', 'cefr_level', 'pronoun_transformation',
   ],
   additionalProperties: false,
 };
@@ -241,10 +271,45 @@ export const SIMILAR_EXPRESSION_SCHEMA = {
   additionalProperties: false,
 };
 
+// v4: structure_fr ("Conditionnel passé", "Infinitif passé"...) + level per
+// example, so the 5-6 examples visibly cover different structures.
 export const EXAMPLE_SENTENCE_SCHEMA = {
   type: 'object',
-  properties: { fr: { type: 'string' }, ko: { type: 'string' } },
-  required: ['fr', 'ko'],
+  properties: {
+    fr: { type: 'string' },
+    ko: { type: 'string' },
+    structure_fr: { type: 'string' },
+    cefr_level: { type: 'string', enum: CEFR_ENUM },
+  },
+  required: ['fr', 'ko', 'structure_fr', 'cefr_level'],
+  additionalProperties: false,
+};
+
+// v4: other common expressions built on the sentence's key word (e.g.
+// "peine": valoir la peine de, à peine, sans peine...). Stored only inside
+// expressions.detailed_analysis -- never written to lemmas/lemma_usages, so
+// it can't duplicate the 단어장's own usages.
+export const KEY_WORD_USE_SCHEMA = {
+  type: 'object',
+  properties: {
+    expression: { type: 'string' },
+    construction: { type: 'string' },
+    meaning_ko: { type: 'string' },
+    nuance_ko: { type: 'string' },
+    example_fr: { type: 'string' },
+    example_ko: { type: 'string' },
+  },
+  required: ['expression', 'construction', 'meaning_ko', 'nuance_ko', 'example_fr', 'example_ko'],
+  additionalProperties: false,
+};
+
+export const KEY_WORD_USES_SCHEMA = {
+  type: ['object', 'null'],
+  properties: {
+    word: { type: 'string' },
+    uses: { type: 'array', items: KEY_WORD_USE_SCHEMA },
+  },
+  required: ['word', 'uses'],
   additionalProperties: false,
 };
 
@@ -260,6 +325,7 @@ export const DETAILED_RESULT_ITEM_SCHEMA = {
     common_mistakes: { type: 'array', items: { type: 'string' } },
     similar_expressions: { type: 'array', items: SIMILAR_EXPRESSION_SCHEMA },
     example_sentences: { type: 'array', items: EXAMPLE_SENTENCE_SCHEMA },
+    key_word_uses: KEY_WORD_USES_SCHEMA, // v4
   },
   required: [
     ...LIGHT_RESULT_ITEM_SCHEMA.required,
@@ -271,6 +337,7 @@ export const DETAILED_RESULT_ITEM_SCHEMA = {
     'common_mistakes',
     'similar_expressions',
     'example_sentences',
+    'key_word_uses',
   ],
   additionalProperties: false,
 };

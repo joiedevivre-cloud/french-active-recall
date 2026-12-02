@@ -7,6 +7,7 @@ import { scheduleReview, type DbRating, type ReviewStateRow } from '@/lib/fsrs';
 import { confirmReviewGrade } from '@/features/review/confirmReviewGrade';
 import { MeaningRecallCard } from '@/features/review/cards/MeaningRecallCard';
 import { FillBlankCard } from '@/features/review/cards/FillBlankCard';
+import { flashcardYouglishQueries } from '@/lib/youglish';
 
 interface ReviewCard {
   reviewStateId: string;
@@ -14,9 +15,22 @@ interface ReviewCard {
   expressionFr: string;
   meaningKo: string | null;
   exampleSentence: string | null;
+  youglishQueries: string[];
   attemptType: 'meaning_recall' | 'fill_blank';
   reviewState: ReviewStateRow;
   consecutiveCorrect: number;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function youglishFor(expr: any, example: string | null): string[] {
+  if (!expr?.expression_fr) return [];
+  return flashcardYouglishQueries({
+    expressionFr: expr.expression_fr,
+    corePattern: expr.core_pattern?.pattern ?? null,
+    matchedForm: expr.core_pattern?.matched_form ?? null,
+    keyPhrase: expr.key_phrase ?? null,
+    exampleSentence: example,
+  });
 }
 
 function startOfTodayIso(): string {
@@ -47,7 +61,7 @@ export default function TodayReview() {
       const { data, error } = await supabase
         .from('expressions')
         .select(
-          `id, expression_fr, meaning_ko,
+          `id, expression_fr, meaning_ko, key_phrase, core_pattern:detailed_analysis->core_pattern,
            expression_examples ( sentence_fr ),
            review_states ( id, due_at, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_reviewed_at, consecutive_correct )`
         )
@@ -75,7 +89,7 @@ export default function TodayReview() {
       .select(
         `id, due_at, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_reviewed_at, consecutive_correct,
          expression_id,
-         expressions!inner ( id, expression_fr, meaning_ko, deleted_at, expression_examples ( sentence_fr ) )`
+         expressions!inner ( id, expression_fr, meaning_ko, key_phrase, core_pattern:detailed_analysis->core_pattern, deleted_at, expression_examples ( sentence_fr ) )`
       )
       .eq('user_id', user.id)
       .lte('due_at', new Date().toISOString())
@@ -97,6 +111,7 @@ export default function TodayReview() {
         expressionFr: expr?.expression_fr ?? '',
         meaningKo: expr?.meaning_ko ?? null,
         exampleSentence: example,
+        youglishQueries: youglishFor(expr, example),
         attemptType: example ? ('fill_blank' as const) : ('meaning_recall' as const),
         reviewState: {
           due_at: row.due_at,
@@ -125,6 +140,7 @@ export default function TodayReview() {
       expressionFr: row.expression_fr,
       meaningKo: row.meaning_ko,
       exampleSentence: example,
+      youglishQueries: youglishFor(row, example),
       attemptType: example ? 'fill_blank' : 'meaning_recall',
       reviewState: {
         due_at: rs.due_at,
@@ -192,6 +208,7 @@ export default function TodayReview() {
           key={current.reviewStateId + queue.length}
           expressionFr={current.expressionFr}
           exampleSentence={current.exampleSentence}
+          youglishQueries={current.youglishQueries}
           onRate={handleRate}
         />
       ) : (
@@ -199,6 +216,7 @@ export default function TodayReview() {
           key={current.reviewStateId + queue.length}
           expressionFr={current.expressionFr}
           meaningKo={current.meaningKo}
+          youglishQueries={current.youglishQueries}
           onRate={handleRate}
         />
       )}

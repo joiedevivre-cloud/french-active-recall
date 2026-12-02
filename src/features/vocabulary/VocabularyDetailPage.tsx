@@ -6,7 +6,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { SeedDictionaryPanel } from '@/features/vocabulary/SeedDictionaryPanel';
 import { useVocabularyData, VOCABULARY_QUERY_KEY } from '@/features/vocabulary/useVocabularyData';
 import { complementLabelFr, complementLabelKo, posLabel, registerLabel } from '@/lib/grammarTerms';
-import { speakFrench, youglishUrl } from '@/lib/speech';
+import { speakFrench } from '@/lib/speech';
+import { YouglishSearch } from '@/components/YouglishSearch';
+import { youglishCandidates } from '@/lib/youglish';
 
 interface UsageDetail {
   id: string;
@@ -194,9 +196,7 @@ export default function VocabularyDetailPage() {
           <button onClick={() => speakFrench(lemma.lemma)} className="rounded-full border border-slate-300 px-3 py-1 dark:border-slate-700">
             🔊 듣기
           </button>
-          <a href={youglishUrl(lemma.lemma)} target="_blank" rel="noopener noreferrer" className="rounded-full border border-slate-300 px-3 py-1 dark:border-slate-700">
-            🎬 YouGlish
-          </a>
+          <YouglishSearch variant="chip" queries={[lemma.lemma]} />
         </div>
         <div className="mt-3 flex flex-col gap-1 text-xs text-slate-400">
           <p>
@@ -266,6 +266,9 @@ export default function VocabularyDetailPage() {
                       </p>
                     )}
                     {usage.grammar_explanation_ko && <p className="text-slate-600 dark:text-slate-300">{usage.grammar_explanation_ko}</p>}
+                    {usage.pattern && (
+                      <YouglishSearch queries={youglishCandidates(usage.pattern, { sentences: usage.ai_example_sentences.map((ex) => ex.fr) })} />
+                    )}
 
                     {sentenceIds.length > 0 ? (
                       <ul className="flex flex-col gap-2">

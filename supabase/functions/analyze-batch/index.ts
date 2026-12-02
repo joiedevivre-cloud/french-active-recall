@@ -88,6 +88,12 @@ interface GrammarPointV3 {
   incorrect_example: { fr: string; reason_ko: string } | null;
   alternatives: Record<string, string>[];
   learning_tips: string[];
+  // v4
+  category_fr: string;
+  definition_fr: string;
+  nuance_ko: string;
+  cefr_level: string;
+  pronoun_transformation: Record<string, string> | null;
 }
 
 // v2: the primary field for detailed analysis, catching multi-word
@@ -109,7 +115,8 @@ interface DetailedBatchItemResult extends BatchItemResult {
   vocabulary: VocabularyItem[];
   common_mistakes: string[];
   similar_expressions: { a: string; b: string; difference: string }[];
-  example_sentences: { fr: string; ko: string }[];
+  example_sentences: { fr: string; ko: string; structure_fr: string; cefr_level: string }[]; // v4: + structure_fr, cefr_level
+  key_word_uses: { word: string; uses: Record<string, string>[] } | null; // v4
 }
 
 Deno.serve(async (req) => {

@@ -47,6 +47,12 @@ export const GRAMMAR_TERMS: TermEntry[] = [
   { fr: 'Pronom relatif', ko: '관계대명사', aliases: ['관계대명사'] },
   { fr: 'Pronom personnel complément', ko: '목적보어 인칭대명사', aliases: ['목적대명사', '목적격 대명사'] },
   { fr: 'Pronom réfléchi', ko: '재귀대명사', aliases: ['재귀대명사'] },
+  { fr: 'Pronom adverbial', ko: '부사적 대명사(y, en)', aliases: ['pronom adverbial (y, en)', '중성대명사', '부사적 대명사'] },
+  { fr: 'Pronom personnel COD', ko: '직접목적 인칭대명사' },
+  { fr: 'Pronom personnel COI', ko: '간접목적 인칭대명사' },
+  { fr: 'Pronom tonique', ko: '강세형 대명사', aliases: ['강세형 대명사'] },
+  { fr: 'Locution adverbiale', ko: '부사구' },
+  { fr: 'Négation', ko: '부정문', aliases: ['부정', '부정문'] },
   { fr: 'Complément d’objet direct (COD)', ko: '직접목적보어', aliases: ['직접목적어', '직접 목적어', 'COD'] },
   { fr: 'Complément d’objet indirect (COI)', ko: '간접목적보어', aliases: ['간접목적어', '간접 목적어', 'COI'] },
   { fr: 'Sujet', ko: '주어', aliases: ['주어'] },
@@ -63,6 +69,11 @@ export const GRAMMAR_TERMS: TermEntry[] = [
   { fr: 'Plus-que-parfait', ko: '대과거', aliases: ['대과거'] },
   { fr: 'Futur simple', ko: '단순미래', aliases: ['단순미래', '미래'] },
   { fr: 'Futur proche', ko: '근접미래', aliases: ['근접미래'] },
+  { fr: 'Indicatif présent', ko: '직설법 현재', aliases: ['présent de l’indicatif', "présent de l'indicatif"] },
+  { fr: 'Conditionnel présent', ko: '조건법 현재', aliases: ['조건법 현재'] },
+  { fr: 'Conditionnel passé', ko: '조건법 과거', aliases: ['조건법 과거'] },
+  { fr: 'Subjonctif présent', ko: '접속법 현재', aliases: ['접속법 현재'] },
+  { fr: 'Infinitif passé', ko: '과거 부정법', aliases: ['과거 부정법'] },
   { fr: 'Passé récent', ko: '근접과거', aliases: ['근접과거'] },
   { fr: 'Liaison', ko: '연음', aliases: ['연음'] },
   { fr: 'Enchaînement', ko: '연쇄 발음' },
@@ -111,6 +122,28 @@ export function toFrenchTerm(label: string | null | undefined): string {
   const key = normalizeKey(label);
   if (byFrench.has(key)) return byFrench.get(key)!.fr;
   return byAlias.get(key)?.fr ?? label;
+}
+
+/**
+ * Korean gloss for a compound structure label ("Passé composé + négation
+ * (ne... même pas)" -> "복합과거 + 부정문"; "Si + imparfait, conditionnel
+ * présent" -> "Si + 반과거 + 조건법 현재"). Segments without a known term
+ * are kept as written; null when no segment is a known term at all.
+ */
+export function compoundGloss(label: string | null | undefined): string | null {
+  if (!label) return null;
+  let matched = false;
+  const parts = label
+    .split(/\s*[+,]\s*/)
+    .map((seg) => seg.trim())
+    .filter(Boolean)
+    .map((seg) => {
+      const bare = seg.replace(/\s*\(.*\)\s*$/, '');
+      const ko = koGlossFor(toFrenchTerm(bare));
+      if (ko) matched = true;
+      return ko ?? seg;
+    });
+  return matched ? parts.join(' + ') : null;
 }
 
 /** "French term (한국어)" when a gloss is known, otherwise just the French/original text. */

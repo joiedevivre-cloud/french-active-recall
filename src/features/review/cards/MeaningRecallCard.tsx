@@ -1,14 +1,17 @@
 import { useState } from 'react';
 import type { DbRating } from '@/lib/fsrs';
 import { RatingButtons } from '@/features/review/cards/RatingButtons';
+import { YouglishSearch } from '@/components/YouglishSearch';
 
 interface MeaningRecallCardProps {
   expressionFr: string;
   meaningKo: string | null;
+  /** Shown on the back of the card (flashcardYouglishQueries). */
+  youglishQueries?: string[];
   onRate: (rating: DbRating, hintUsed: boolean, responseTimeMs: number) => void;
 }
 
-export function MeaningRecallCard({ expressionFr, meaningKo, onRate }: MeaningRecallCardProps) {
+export function MeaningRecallCard({ expressionFr, meaningKo, youglishQueries = [], onRate }: MeaningRecallCardProps) {
   const [revealed, setRevealed] = useState(false);
   const [hintUsed, setHintUsed] = useState(false);
   const [startedAt] = useState(() => Date.now());
@@ -18,6 +21,11 @@ export function MeaningRecallCard({ expressionFr, meaningKo, onRate }: MeaningRe
       <div className="rounded-3xl border border-slate-200 p-8 text-center dark:border-slate-800">
         <p className="text-2xl font-semibold">{expressionFr}</p>
         {revealed && <p className="mt-4 text-lg text-slate-500">{meaningKo ?? '(한국어 뜻 없음)'}</p>}
+        {revealed && youglishQueries.length > 0 && (
+          <div className="mt-4 text-left">
+            <YouglishSearch queries={youglishQueries} />
+          </div>
+        )}
       </div>
 
       {!revealed && (
