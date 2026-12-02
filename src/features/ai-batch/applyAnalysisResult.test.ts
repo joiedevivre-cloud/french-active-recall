@@ -137,9 +137,9 @@ describe('applyAnalysisResult', () => {
   });
 
   it('writes detailed_analysis/analyzed_at/analysis_version for a detailed result', async () => {
-    await applyAnalysisResult('expr-1', fakeDetailedResult('x'));
+    await applyAnalysisResult('expr-1', fakeDetailedResult('x'), 'detailed-v3');
     const update = calls.find((c) => c.table === 'expressions' && c.method === 'update')?.args[0] as Record<string, unknown>;
-    expect(update.analysis_version).toBe(DETAILED_ANALYSIS_VERSION);
+    expect(update.analysis_version).toBe('detailed-v3');
     expect(update.analyzed_at).toBeTypeOf('string');
     expect(update.detailed_analysis).toMatchObject({
       grammar_points: [{ pattern: 'il faut que + subjonctif', meaning: '필요성 표현', example: 'Il faut que tu partes.' }],
@@ -151,6 +151,32 @@ describe('applyAnalysisResult', () => {
     const update = calls.find((c) => c.table === 'expressions' && c.method === 'update')?.args[0] as Record<string, unknown>;
     expect(update.detailed_analysis).toBeUndefined();
     expect(update.analysis_version).toBeUndefined();
+  });
+});
+
+describe('analysis_version = the prompt that actually produced the result', () => {
+  const versionWritten = () =>
+    (calls.find((c) => c.table === 'expressions' && c.method === 'update')?.args[0] as Record<string, unknown>).analysis_version;
+  const v4Shaped = (): DetailedBatchItemResult => ({
+    ...fakeDetailedResult('x'),
+    grammar_points: [{ pattern: 'p', meaning: '', example: '', category_fr: 'locution verbale' }],
+    example_sentences: [{ fr: 'Une phrase.', ko: '', structure_fr: 'Indicatif présent', cefr_level: 'B1' }],
+  });
+
+  it('server v4 -> detailed-v4, server v3 -> detailed-v3 (explicit version wins)', async () => {
+    await applyAnalysisResult('e', v4Shaped(), 'detailed-v4');
+    expect(versionWritten()).toBe('detailed-v4');
+    calls.length = 0;
+    await applyAnalysisResult('e', fakeDetailedResult('x'), 'detailed-v3');
+    expect(versionWritten()).toBe('detailed-v3');
+  });
+
+  it('no version given: inferred from the shape, never the client bundle version for a v3 result', async () => {
+    await applyAnalysisResult('e', fakeDetailedResult('x'));
+    expect(versionWritten()).toBe('detailed-v3');
+    calls.length = 0;
+    await applyAnalysisResult('e', v4Shaped());
+    expect(versionWritten()).toBe(DETAILED_ANALYSIS_VERSION);
   });
 });
 

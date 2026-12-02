@@ -206,7 +206,20 @@ export async function analyzeChunk(sentences: string[]): Promise<AiBatchChunkRes
 export interface DetailedAnalysisResult {
   status: 'success' | 'failed';
   result?: DetailedBatchItemResult;
+  /** Prompt version the SERVER used (analyze-batch's prompt_version). */
+  promptVersion?: string;
   error?: string;
+}
+
+/**
+ * A server that predates prompt_version in its response always ran the
+ * detailed-v3 prompt -- so "no version" means v3, never the client's own.
+ */
+export const LEGACY_DETAILED_PROMPT_VERSION = 'detailed-v3';
+
+export function serverPromptVersion(data: unknown): string {
+  const v = (data as { prompt_version?: unknown } | null)?.prompt_version;
+  return typeof v === 'string' && /^detailed-v\d+$/.test(v) ? v : LEGACY_DETAILED_PROMPT_VERSION;
 }
 
 /**
@@ -228,7 +241,7 @@ export async function analyzeDetailed(expressionFr: string): Promise<DetailedAna
     if (!data?.ok || !Array.isArray(data.results) || data.results.length !== 1) {
       return { status: 'failed', error: data?.error ?? 'invalid_response' };
     }
-    return { status: 'success', result: data.results[0] as DetailedBatchItemResult };
+    return { status: 'success', result: data.results[0] as DetailedBatchItemResult, promptVersion: serverPromptVersion(data) };
   } catch (err) {
     return { status: 'failed', error: err instanceof Error ? err.message : 'unknown_error' };
   }

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { applyAnalysisResult } from '@/features/ai-batch/applyAnalysisResult';
+import { DETAILED_PROMPT_VERSION } from '../../../supabase/functions/_shared/prompts/detailedAnalysis';
 import { buildManualDetailedPrompt, parseManualDetailedResult } from '@/features/ai-batch/manualDetailedAnalysis';
 
 /**
@@ -33,7 +34,8 @@ export function ManualDetailedAnalysisPanel({ expressionId, sentence, onSaved }:
     if (!parsed.result) return;
     setSaving(true);
     try {
-      await applyAnalysisResult(expressionId, parsed.result);
+      // the prompt the learner copied is this bundle's prompt -> its version
+      await applyAnalysisResult(expressionId, parsed.result, DETAILED_PROMPT_VERSION);
       setSaved(true);
       setPasted('');
       onSaved();

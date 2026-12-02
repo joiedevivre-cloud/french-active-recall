@@ -23,7 +23,7 @@ import {
   DETAILED_RESULT_ITEM_SCHEMA,
   buildResponseSchema,
 } from '../_shared/detailedAnalysisSchema.ts';
-import { buildSystemPrompt } from '../_shared/prompts/detailedAnalysis.ts';
+import { buildSystemPrompt, DETAILED_PROMPT_VERSION } from '../_shared/prompts/detailedAnalysis.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -278,7 +278,10 @@ Deno.serve(async (req) => {
       p_expression_analyses: sentences.length,
     });
 
-    return jsonResponse({ ok: true, results });
+    // prompt_version: the prompt that ACTUALLY produced these results, so the
+    // client records it (expressions.analysis_version) instead of assuming
+    // its own bundled version. Absent on functions deployed before this.
+    return jsonResponse({ ok: true, results, prompt_version: detailed ? DETAILED_PROMPT_VERSION : null });
   } catch (err) {
     // Without this catch, ANY unexpected throw here (not just the
     // anticipated OpenAI-call failure above) propagated uncaught out of

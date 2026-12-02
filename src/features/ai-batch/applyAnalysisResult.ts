@@ -17,6 +17,18 @@ import { guardDetailedResult } from '@/features/ai-batch/detailedAnalysisGuard';
 // keep rendering because every v4 field is optional in the UI.
 export const DETAILED_ANALYSIS_VERSION = 'detailed-v4';
 
+/**
+ * Fallback when the caller doesn't know the version: v4-only fields
+ * (grammar_points[].category_fr, example_sentences[].structure_fr) are
+ * required by the v4 schema, so their absence means a v3 result.
+ */
+export function inferDetailedVersion(result: DetailedBatchItemResult): string {
+  const v4 =
+    (result.grammar_points ?? []).some((gp) => gp.category_fr !== undefined) ||
+    (result.example_sentences ?? []).some((ex) => ex.structure_fr !== undefined);
+  return v4 ? DETAILED_ANALYSIS_VERSION : 'detailed-v3';
+}
+
 function isDetailedResult(result: BatchItemResult | DetailedBatchItemResult): result is DetailedBatchItemResult {
   return 'sentence_structure' in result;
 }
@@ -52,7 +64,13 @@ export async function markAnalyzing(expressionIds: string[]): Promise<void> {
  */
 export async function applyAnalysisResult(
   expressionId: string,
-  result: BatchItemResult | DetailedBatchItemResult | null
+  result: BatchItemResult | DetailedBatchItemResult | null,
+  /**
+   * Prompt version that actually produced a DETAILED result: the server's
+   * prompt_version, or the bundled prompt version for a manual (ChatGPT)
+   * analysis. Omitted -> inferred from the result's shape.
+   */
+  promptVersion?: string
 ): Promise<void> {
   if (!result) {
     await supabase.from('expressions').update({ ai_analysis_status: 'failed' }).eq('id', expressionId);
@@ -92,7 +110,7 @@ export async function applyAnalysisResult(
       key_word_uses: guarded.key_word_uses ?? null,
     };
     update.analyzed_at = new Date().toISOString();
-    update.analysis_version = DETAILED_ANALYSIS_VERSION;
+    update.analysis_version = promptVersion ?? inferDetailedVersion(guarded);
   }
 
   await supabase.from('expressions').update(update).eq('id', expressionId);

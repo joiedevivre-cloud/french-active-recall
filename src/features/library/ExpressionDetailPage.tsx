@@ -160,7 +160,7 @@ export default function ExpressionDetailPage() {
         await applyAnalysisResult(expr.id, null);
         return;
       }
-      await applyAnalysisResult(expr.id, result.result ?? null);
+      await applyAnalysisResult(expr.id, result.result ?? null, result.promptVersion);
     },
     onSettled: invalidate,
   });

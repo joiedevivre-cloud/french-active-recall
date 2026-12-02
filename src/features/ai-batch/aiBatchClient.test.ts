@@ -6,6 +6,8 @@ import {
   analyzeSentencesInChunks,
   failedSentencesFrom,
   CHUNK_SIZE,
+  LEGACY_DETAILED_PROMPT_VERSION,
+  serverPromptVersion,
   type BatchItemResult,
 } from '@/features/ai-batch/aiBatchClient';
 
@@ -243,5 +245,17 @@ describe('analyzeChunkWithRetry - output_truncated retry (the real production bu
     expect(results).toHaveLength(1);
     expect(results[0].status).toBe('failed');
     expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('serverPromptVersion (backward compatibility)', () => {
+  it('uses the version the server reports', () => {
+    expect(serverPromptVersion({ ok: true, results: [], prompt_version: 'detailed-v4' })).toBe('detailed-v4');
+  });
+  it('a response without prompt_version came from the pre-v4 function -> detailed-v3', () => {
+    expect(serverPromptVersion({ ok: true, results: [] })).toBe(LEGACY_DETAILED_PROMPT_VERSION);
+    expect(serverPromptVersion({ prompt_version: null })).toBe('detailed-v3');
+    expect(serverPromptVersion({ prompt_version: 'garbage' })).toBe('detailed-v3');
+    expect(serverPromptVersion(null)).toBe('detailed-v3');
   });
 });
