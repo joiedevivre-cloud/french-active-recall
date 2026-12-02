@@ -237,8 +237,8 @@ Deno.serve(async (req) => {
     let results: (BatchItemResult | DetailedBatchItemResult)[];
     let inputTokens = 0;
     let outputTokens = 0;
+    const maxOutputTokens = computeMaxOutputTokens(sentences.length, limits.max_output_tokens, detailed);
     try {
-      const maxOutputTokens = computeMaxOutputTokens(sentences.length, limits.max_output_tokens, detailed);
       const completion = await callOpenAI(sentences, model, maxOutputTokens, detailed);
       results = completion.results;
       inputTokens = completion.inputTokens;
@@ -262,7 +262,7 @@ Deno.serve(async (req) => {
         .from('ai_usage_log')
         .update({ status: 'failed', rejection_reason: message })
         .eq('id', usageLogId);
-      return jsonResponse({ error: isTruncation ? 'output_truncated' : 'openai_call_failed', message }, 502);
+      return jsonResponse({ error: isTruncation ? 'output_truncated' : 'openai_call_failed', message, max_output_tokens: maxOutputTokens }, 502);
     }
 
     const estimatedCost = (inputTokens / 1_000_000) * pricing.input + (outputTokens / 1_000_000) * pricing.output;
@@ -281,7 +281,15 @@ Deno.serve(async (req) => {
     // prompt_version: the prompt that ACTUALLY produced these results, so the
     // client records it (expressions.analysis_version) instead of assuming
     // its own bundled version. Absent on functions deployed before this.
-    return jsonResponse({ ok: true, results, prompt_version: detailed ? DETAILED_PROMPT_VERSION : null });
+    // usage: token counts only (no content, no key) -- lets the real-model
+    // check (scripts/eval-detailed-analysis.ts --server) size max_tokens
+    // from measurements instead of guesses.
+    return jsonResponse({
+      ok: true,
+      results,
+      prompt_version: detailed ? DETAILED_PROMPT_VERSION : null,
+      usage: { input_tokens: inputTokens, output_tokens: outputTokens, max_output_tokens: maxOutputTokens },
+    });
   } catch (err) {
     // Without this catch, ANY unexpected throw here (not just the
     // anticipated OpenAI-call failure above) propagated uncaught out of

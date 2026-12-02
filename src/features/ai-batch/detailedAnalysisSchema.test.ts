@@ -161,8 +161,8 @@ describe('detailed-v4 schema (additive)', () => {
     expect((DETAILED_RESULT_ITEM_SCHEMA.properties as any).key_word_uses.type).toEqual(['object', 'null']);
   });
 
-  it('v4 does not raise the output cap without measurement (still 5700 for one sentence)', () => {
-    expect(computeMaxOutputTokens(MAX_DETAILED_SENTENCES, 8000, true)).toBe(5700);
+  it('v4 output cap stays within the existing 8000 DB ceiling (no migration)', () => {
+    expect(computeMaxOutputTokens(MAX_DETAILED_SENTENCES, 8000, true)).toBeLessThanOrEqual(8000);
     expect(MAX_DETAILED_OUTPUT_TOKENS).toBe(8000);
   });
 });

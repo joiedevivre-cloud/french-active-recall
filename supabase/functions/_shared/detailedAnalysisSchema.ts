@@ -29,11 +29,13 @@ export const TOKENS_PER_ITEM_ESTIMATE = 350;
 // learning_point split): roughly 2.5x the v2 output for a typical B1
 // sentence. Still exactly one sentence per request.
 //
-// detailed-v4 deliberately does NOT raise this (yet): the limit is changed
-// only from measured output_tokens -- run scripts/eval-detailed-analysis.ts
-// (reports p50/max output tokens and any finish_reason=length) and size it
-// from that, still within MAX_DETAILED_OUTPUT_TOKENS and the DB ceiling.
-export const DETAILED_TOKENS_PER_ITEM_ESTIMATE = 5500;
+// detailed-v4 measurement phase (2026-12-02): 7800 + overhead = 8000 =
+// MAX_DETAILED_OUTPUT_TOKENS = the existing DB ceiling (0017), so the first
+// real v4 responses are not cut off and ai_usage_log.output_tokens shows
+// their natural length (a truncated call records no tokens at all). To be
+// lowered to the measured p95 + margin. max_tokens is only a cap: billing is
+// per token actually generated.
+export const DETAILED_TOKENS_PER_ITEM_ESTIMATE = 7800;
 export const OUTPUT_TOKEN_OVERHEAD = 200;
 // Light/bulk ceiling (unchanged).
 export const MAX_TOTAL_OUTPUT_TOKENS = 4000;
