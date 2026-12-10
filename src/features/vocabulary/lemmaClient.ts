@@ -70,3 +70,47 @@ export async function applySeedDictionary(lemmaId: string, senses: PreparedSense
   if (error || !data?.ok) throw invokeError(data, error);
   return { usageIds: data.usageIds ?? [], rejected: data.rejected ?? [] };
 }
+
+// --- 단어장 v3: sense -> construction -> example analysis (analyze-lemma 'sense_analysis') ---
+import type { SensePreview } from '../../../supabase/functions/_shared/vocab/sensePipeline';
+import type { PreviewConstruction, PreviewSense } from '../../../supabase/functions/_shared/vocab/senseRules';
+import type { ExistingUpdate } from '../../../supabase/functions/_shared/vocab/senseMerge';
+
+export type { SensePreview, PreviewSense, PreviewConstruction, ExistingUpdate };
+
+export interface SenseMetrics {
+  ai_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  research_ms?: number;
+  verify_ms?: number;
+  ms?: number;
+}
+
+/** step 1: research (AI call 1, or the cached research for this lemma) */
+export async function runSenseResearch(lemmaId: string, force = false): Promise<{ runId: string; cached: boolean; metrics: SenseMetrics }> {
+  const { data, error } = await supabase.functions.invoke('analyze-lemma', { body: { action: 'sense_analysis', mode: 'research', lemmaId, force } });
+  if (error || !data?.ok) throw invokeError(data, error);
+  return { runId: data.run_id, cached: !!data.cached, metrics: data.metrics };
+}
+
+/** step 2: independent verification + code rules + comparison with the saved entry. Nothing is saved. */
+export async function runSenseVerify(lemmaId: string, runId: string): Promise<{ preview: SensePreview & { verification_error?: string }; cached: boolean; metrics: SenseMetrics }> {
+  const { data, error } = await supabase.functions.invoke('analyze-lemma', { body: { action: 'sense_analysis', mode: 'verify', lemmaId, runId } });
+  if (error || !data?.ok) throw invokeError(data, error);
+  return { preview: data.preview, cached: !!data.cached, metrics: data.metrics };
+}
+
+/** step 3: save what the learner picked (no AI). */
+export async function applySenseAnalysis(
+  lemmaId: string,
+  runId: string,
+  payload: { word: SensePreview['word']; senses: PreviewSense[]; fixes: ExistingUpdate[] }
+): Promise<{ senses_created: number; usages_created: number; usages_updated: number; senses_updated: number }> {
+  const { data, error } = await supabase.functions.invoke('analyze-lemma', {
+    body: { action: 'sense_analysis', mode: 'apply', lemmaId, runId, word: payload.word, senses: payload.senses, fixes: payload.fixes.filter((f) => f.selected) },
+  });
+  if (error || !data?.ok) throw invokeError(data, error);
+  return data;
+}

@@ -1,6 +1,10 @@
 // Supabase Edge Function: analyze-lemma
 //
-// Two actions building ONE personal dictionary feature:
+// Actions building ONE personal dictionary feature:
+// - 'sense_analysis' (단어장 v3, migration 0022): sense -> construction ->
+//   example analysis with independent verification; research / verify /
+//   apply modes. See ./senseAnalysis.ts. Replaces seed_dictionary in the UI
+//   (seed_dictionary is kept for older clients).
 // - 'classify' (default, backward compatible): groups ONE saved sentence
 //   under its lemma + the exact grammatical construction it demonstrates.
 //   Cached per expression in expression_analysis.
@@ -54,6 +58,7 @@ import {
   type SeedSense,
   type SeedVerdict,
 } from '../_shared/prompts/seedDictionary.ts';
+import { handleSenseAnalysis } from './senseAnalysis.ts';
 
 // No generated Database types in this repo. `ReturnType<typeof createClient>`
 // resolves the generic client with `never` tables (every .from() row typed
@@ -99,9 +104,20 @@ Deno.serve(async (req) => {
   }
 
   const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) as unknown as Admin;
-  const action = body.action === 'seed_dictionary' ? 'seed_dictionary' : 'classify';
+  const action = body.action === 'seed_dictionary' ? 'seed_dictionary' : body.action === 'sense_analysis' ? 'sense_analysis' : 'classify';
 
   try {
+    if (action === 'sense_analysis') {
+      // 단어장 v3 (sense -> construction -> example), see ./senseAnalysis.ts
+      return await handleSenseAnalysis(admin, userId, body, {
+        openaiKey: OPENAI_API_KEY,
+        verifyModel: SEED_VERIFY_MODEL,
+        pricing: MODEL_PRICING_PER_1M_TOKENS,
+        checkBudget: async (count, config, limits) =>
+          (await checkDailyBudgetAndUsage(admin, userId, config as never, limits as never, count)).error,
+        settleUsageLog: (model, inputTokens, outputTokens, cost) => settleUsageLog(admin, userId, model, inputTokens, outputTokens, cost),
+      });
+    }
     if (action === 'seed_dictionary') return await handleSeedDictionary(admin, userId, body);
     return await handleClassify(admin, userId, body);
   } catch (err) {
