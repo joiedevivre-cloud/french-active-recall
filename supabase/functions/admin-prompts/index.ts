@@ -17,7 +17,7 @@
 // - Preview calls respect the kill switch and budget caps and are logged as
 //   ai_usage_log.feature = 'prompt_admin'. Logs never include the sentence,
 //   the prompt text or keys.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { isAdminUser } from '../_shared/adminAuth.ts';
 import { ANALYZE_RESPONSE_SCHEMA, buildUserPrompt, type ExistingLemmaContext } from '../_shared/prompts/analyze.ts';
@@ -43,7 +43,11 @@ const MODEL_PRICING_PER_1M_TOKENS: Record<string, { input: number; output: numbe
   'gpt-4o-mini': { input: 0.15, output: 0.6 },
 };
 
-type Admin = ReturnType<typeof createClient>;
+// No generated Database types in this repo: `ReturnType<typeof createClient>`
+// gives every table the type `never` (deno check errors). Untyped alias,
+// type-only -- runtime behaviour is unchanged. Same as roleplay/index.ts.
+// deno-lint-ignore no-explicit-any
+type Admin = SupabaseClient<any, 'public', any>;
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -67,7 +71,7 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'invalid_json_body' }, 400);
   }
 
-  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) as unknown as Admin;
   const promptKey = typeof body.promptKey === 'string' ? body.promptKey : 'sentence-analysis';
   if (!PROMPT_REGISTRY[promptKey]) return jsonResponse({ error: 'unknown_prompt_key' }, 400);
 

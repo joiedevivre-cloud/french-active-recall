@@ -14,7 +14,7 @@
 // those two functions beyond _shared/cors.ts, so a bug here can never
 // regress either of them (see supabase/functions/_shared/writingPractice.ts
 // for the pure logic this function uses, dual-imported by Vitest).
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { pickCachedExercise, shouldSkipGeneration, sanitizeGrammarTags, suggestRatingFromCorrection } from '../_shared/writingPractice.ts';
 import {
@@ -50,6 +50,12 @@ import {
   cleanTranscript,
   transcribeCostUsd,
 } from '../_shared/transcribe.ts';
+
+// No generated Database types in this repo: `ReturnType<typeof createClient>`
+// gives every table the type `never` (deno check errors). Untyped alias,
+// type-only -- runtime behaviour is unchanged. Same as roleplay/index.ts.
+// deno-lint-ignore no-explicit-any
+type Admin = SupabaseClient<any, 'public', any>;
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -134,7 +140,7 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'invalid_json_body' }, 400);
   }
 
-  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) as unknown as Admin;
 
   try {
     if (body.action === 'generate') return await handleGenerate(admin, userId, body);
@@ -148,7 +154,7 @@ Deno.serve(async (req) => {
   }
 });
 
-async function handleGenerate(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+async function handleGenerate(admin: Admin, userId: string, body: Record<string, unknown>) {
   const expressionId = body.expressionId as string | undefined;
   const mode = body.mode as string | undefined;
   const grammarTags = Array.isArray(body.grammarTags) ? (body.grammarTags as string[]) : [];
@@ -269,7 +275,7 @@ async function handleGenerate(admin: ReturnType<typeof createClient>, userId: st
 // checker's feedback, (4) the validation result is stored with the row.
 // Cached rows are reused only if they are v2, same mode, AND passed validation.
 async function handleGenerateV2(
-  admin: ReturnType<typeof createClient>,
+  admin: Admin,
   userId: string,
   body: Record<string, unknown>,
   expr: { id: string; expression_fr: string },
@@ -415,7 +421,7 @@ async function handleGenerateV2(
   }
 }
 
-async function handleCorrect(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+async function handleCorrect(admin: Admin, userId: string, body: Record<string, unknown>) {
   const expressionId = body.expressionId as string | undefined;
   const mode = body.mode as string | undefined;
   const userAnswerFr = body.userAnswerFr as string | undefined;
@@ -521,7 +527,7 @@ async function handleCorrect(admin: ReturnType<typeof createClient>, userId: str
 // id); the server rebuilds the context from the DB wherever it can
 // (expression, exercise prompt, earlier turns) and stores both turns only
 // after the AI call succeeds, so a failed call leaves nothing half-saved.
-async function handleFollowup(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+async function handleFollowup(admin: Admin, userId: string, body: Record<string, unknown>) {
   const threadId = typeof body.threadId === 'string' ? body.threadId : '';
   const expressionId = typeof body.expressionId === 'string' ? body.expressionId : '';
   const exerciseId = typeof body.exerciseId === 'string' && body.exerciseId ? body.exerciseId : null;
@@ -671,7 +677,7 @@ async function handleFollowup(admin: ReturnType<typeof createClient>, userId: st
  * French speech-to-text of a finished recording (base64 in JSON). Returns
  * the words as spoken -- never corrected, the grader needs the real answer.
  */
-async function handleTranscribe(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+async function handleTranscribe(admin: Admin, userId: string, body: Record<string, unknown>) {
   const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64 : '';
   const mimeType = typeof body.mimeType === 'string' ? body.mimeType : '';
   const ext = audioExtension(mimeType);
@@ -727,7 +733,7 @@ async function handleTranscribe(admin: ReturnType<typeof createClient>, userId: 
 }
 
 /** Kill switch + 1-concurrent-request lock, shared by both actions' AI-calling paths. */
-async function checkBudgetAndLock(admin: ReturnType<typeof createClient>, userId: string): Promise<{ error: Response | null }> {
+async function checkBudgetAndLock(admin: Admin, userId: string): Promise<{ error: Response | null }> {
   const { data: config } = await admin.from('ai_system_config').select('*').eq('id', true).single();
   if (!config?.ai_enabled) {
     console.warn('[writing-practice] rejected: ai_disabled');

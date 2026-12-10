@@ -16,7 +16,7 @@
 //
 // Completely separate from analyze-batch's detailed_analysis (different
 // tables, never reads/writes expressions.* besides reading expression_fr).
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import {
   ANALYZE_RESPONSE_SCHEMA,
@@ -55,6 +55,13 @@ import {
   type SeedVerdict,
 } from '../_shared/prompts/seedDictionary.ts';
 
+// No generated Database types in this repo. `ReturnType<typeof createClient>`
+// resolves the generic client with `never` tables (every .from() row typed
+// never -> `deno check` errors); this untyped alias matches roleplay/index.ts.
+// Type-only: runtime behaviour is unchanged.
+// deno-lint-ignore no-explicit-any
+type Admin = SupabaseClient<any, 'public', any>;
+
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -91,7 +98,7 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'invalid_json_body' }, 400);
   }
 
-  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) as unknown as Admin;
   const action = body.action === 'seed_dictionary' ? 'seed_dictionary' : 'classify';
 
   try {
@@ -103,7 +110,7 @@ Deno.serve(async (req) => {
   }
 });
 
-async function handleClassify(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+async function handleClassify(admin: Admin, userId: string, body: Record<string, unknown>) {
   const expressionIds = body.expressionIds as string[] | undefined;
   const force = body.force === true;
 
@@ -237,7 +244,7 @@ async function handleClassify(admin: ReturnType<typeof createClient>, userId: st
   }
 }
 
-async function handleSeedDictionary(admin: ReturnType<typeof createClient>, userId: string, body: Record<string, unknown>) {
+async function handleSeedDictionary(admin: Admin, userId: string, body: Record<string, unknown>) {
   const lemmaId = body.lemmaId as string | undefined;
   if (!lemmaId) return jsonResponse({ error: 'missing_lemma_id' }, 400);
   const mode = body.mode === 'apply' ? 'apply' : 'preview';
@@ -397,7 +404,7 @@ async function handleSeedDictionary(admin: ReturnType<typeof createClient>, user
 }
 
 async function checkDailyBudgetAndUsage(
-  admin: ReturnType<typeof createClient>,
+  admin: Admin,
   userId: string,
   config: { daily_budget_usd: number; monthly_budget_usd: number },
   limits: { daily_expression_analyses: number },
@@ -426,12 +433,12 @@ async function checkDailyBudgetAndUsage(
   return { error: null };
 }
 
-async function logUsage(admin: ReturnType<typeof createClient>, userId: string, status: 'reserved' | 'rejected', rejectionReason: string | null, model = 'gpt-4o-mini') {
+async function logUsage(admin: Admin, userId: string, status: 'reserved' | 'rejected', rejectionReason: string | null, model = 'gpt-4o-mini') {
   const { data } = await admin.from('ai_usage_log').insert({ user_id: userId, feature: 'lemma_analysis', model, status, rejection_reason: rejectionReason }).select('id').single();
   return { id: data?.id };
 }
 
-async function settleUsageLog(admin: ReturnType<typeof createClient>, userId: string, model: string, inputTokens: number, outputTokens: number, cost: number) {
+async function settleUsageLog(admin: Admin, userId: string, model: string, inputTokens: number, outputTokens: number, cost: number) {
   const { id } = await logUsage(admin, userId, 'reserved', null, model);
   if (id) {
     await admin.from('ai_usage_log').update({ status: 'completed', input_tokens: inputTokens, output_tokens: outputTokens, estimated_cost_usd: cost }).eq('id', id);
@@ -439,7 +446,7 @@ async function settleUsageLog(admin: ReturnType<typeof createClient>, userId: st
 }
 
 async function applyClassifyResult(
-  admin: ReturnType<typeof createClient>,
+  admin: Admin,
   userId: string,
   expressionId: string,
   ai: AnalyzeAiResult,

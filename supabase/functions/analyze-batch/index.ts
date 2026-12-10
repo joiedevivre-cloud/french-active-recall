@@ -13,7 +13,7 @@
 // global kill switch, 1 concurrent request per user, per-user daily rate
 // limits + budget caps, capped input size, OpenAI key never leaves this
 // function's environment.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import {
   MAX_CHUNK_SIZE,
@@ -24,6 +24,12 @@ import {
   buildResponseSchema,
 } from '../_shared/detailedAnalysisSchema.ts';
 import { buildSystemPrompt, DETAILED_PROMPT_VERSION } from '../_shared/prompts/detailedAnalysis.ts';
+
+// No generated Database types in this repo: `ReturnType<typeof createClient>`
+// gives every table the type `never` (deno check errors). Untyped alias,
+// type-only -- runtime behaviour is unchanged. Same as roleplay/index.ts.
+// deno-lint-ignore no-explicit-any
+type Admin = SupabaseClient<any, 'public', any>;
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -157,7 +163,7 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'detailed_mode_single_sentence_only', max: MAX_DETAILED_SENTENCES }, 400);
   }
 
-  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) as unknown as Admin;
 
   // 1. Global kill switch.
   const { data: config } = await admin.from('ai_system_config').select('*').eq('id', true).single();
@@ -307,7 +313,7 @@ Deno.serve(async (req) => {
 });
 
 async function logUsage(
-  admin: ReturnType<typeof createClient>,
+  admin: Admin,
   userId: string,
   status: 'reserved' | 'rejected',
   rejectionReason: string | null,
