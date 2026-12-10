@@ -141,6 +141,22 @@ async function book(admin: Admin, userId: string, model: string, tokens: { input
   const p = PRICING[model] ?? PRICING[ROLEPLAY_MODEL_DEFAULT];
   const cost = (tokens.inputTokens / 1e6) * p.input + (tokens.outputTokens / 1e6) * p.output;
   await admin.rpc('increment_ai_usage', { p_user_id: userId, p_cost_usd: cost, p_conversation_turns: 1 });
+  // per-call record (model + tokens) like the other functions, so real usage can
+  // be measured; 'conversation' is the ai_usage_log feature this role-play
+  // belongs to. Logging must never fail the learner's request.
+  try {
+    await admin.from('ai_usage_log').insert({
+      user_id: userId,
+      feature: 'conversation',
+      model,
+      status: 'completed',
+      input_tokens: tokens.inputTokens,
+      output_tokens: tokens.outputTokens,
+      estimated_cost_usd: cost,
+    });
+  } catch {
+    /* usage log is informational */
+  }
 }
 
 async function callOpenAI(opts: {
@@ -187,6 +203,11 @@ async function withAi(admin: Admin, userId: string, run: (model: string) => Prom
   } catch (err) {
     const message = String(err);
     console.error('[roleplay] ai_call_failed', err instanceof Error ? err.stack ?? err.message : err);
+    try {
+      await admin.from('ai_usage_log').insert({ user_id: userId, feature: 'conversation', model: gate.model, status: 'failed', rejection_reason: message.slice(0, 200) });
+    } catch {
+      /* usage log is informational */
+    }
     return jsonResponse({ error: message.includes('output_truncated') ? 'output_truncated' : 'openai_call_failed', message: message.slice(0, 300) }, 502);
   } finally {
     await gate.release();
