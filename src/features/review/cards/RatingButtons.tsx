@@ -11,9 +11,11 @@ interface RatingButtonsProps {
   onRate: (rating: DbRating) => void;
   /** AI's advisory suggestion (writing-practice correction) -- visually marked, never auto-applied; the user still picks. */
   suggestedRating?: DbRating | null;
+  /** label of the suggestion marker (default: AI 추천) */
+  suggestionLabel?: string;
 }
 
-export function RatingButtons({ onRate, suggestedRating }: RatingButtonsProps) {
+export function RatingButtons({ onRate, suggestedRating, suggestionLabel = 'AI 추천' }: RatingButtonsProps) {
   return (
     <div className="grid grid-cols-2 gap-2">
       {BUTTONS.map((b) => (
@@ -25,7 +27,7 @@ export function RatingButtons({ onRate, suggestedRating }: RatingButtonsProps) {
           }`}
         >
           {b.label}
-          {suggestedRating === b.rating && <span className="ml-1 text-xs">(AI 추천)</span>}
+          {suggestedRating === b.rating && <span className="ml-1 text-xs">({suggestionLabel})</span>}
         </button>
       ))}
     </div>

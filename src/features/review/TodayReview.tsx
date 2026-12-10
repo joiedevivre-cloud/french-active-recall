@@ -7,16 +7,20 @@ import { scheduleReview, type DbRating, type ReviewStateRow } from '@/lib/fsrs';
 import { confirmReviewGrade } from '@/features/review/confirmReviewGrade';
 import { MeaningRecallCard } from '@/features/review/cards/MeaningRecallCard';
 import { FillBlankCard } from '@/features/review/cards/FillBlankCard';
+import { UsageReviewCard } from '@/features/review/cards/UsageReviewCard';
+import { loadDueUsageCards, type UsageReviewCard as UsageCardData } from '@/features/review/usageReviewData';
 import { flashcardYouglishQueries } from '@/lib/youglish';
 
 interface ReviewCard {
   reviewStateId: string;
-  expressionId: string;
+  expressionId: string | null;
+  /** usage-level card (단어장 쓰임, review_states.lemma_usage_id) */
+  usage?: UsageCardData;
   expressionFr: string;
   meaningKo: string | null;
   exampleSentence: string | null;
   youglishQueries: string[];
-  attemptType: 'meaning_recall' | 'fill_blank';
+  attemptType: 'meaning_recall' | 'fill_blank' | UsageCardData['exercise']['type'];
   reviewState: ReviewStateRow;
   consecutiveCorrect: number;
 }
@@ -128,7 +132,21 @@ export default function TodayReview() {
       };
     });
 
-    setQueue(cards);
+    // usage-level cards (단어장: one construction of a word), merged by due date
+    const usageCards: ReviewCard[] = (await loadDueUsageCards(user.id, limit).catch(() => [])).map((u) => ({
+      reviewStateId: u.reviewStateId,
+      expressionId: null,
+      usage: u,
+      expressionFr: u.lemma,
+      meaningKo: null,
+      exampleSentence: null,
+      youglishQueries: [],
+      attemptType: u.exercise.type,
+      reviewState: u.reviewState,
+      consecutiveCorrect: u.consecutiveCorrect,
+    }));
+    const merged = [...cards, ...usageCards].sort((a, b) => Date.parse(String(a.reviewState.due_at)) - Date.parse(String(b.reviewState.due_at)));
+    setQueue(merged.slice(0, limit));
   }
 
   function toCard(row: any): ReviewCard {
@@ -167,9 +185,11 @@ export default function TodayReview() {
     // this FSRS rep, unlike the previous two-separate-writes approach.
     await confirmReviewGrade(crypto.randomUUID(), {
       reviewStateId: current.reviewStateId,
-      expressionId: current.expressionId,
+      expressionId: current.usage ? null : current.expressionId,
+      lemmaUsageId: current.usage?.lemmaUsageId ?? null,
       rating,
       attemptType: current.attemptType,
+      mode: current.usage?.exercise.mode,
       newReviewState: nextRow,
       responseTimeMs,
       hintUsed,
@@ -203,7 +223,9 @@ export default function TodayReview() {
   return (
     <div className="flex flex-col gap-4 p-5">
       <p className="text-xs text-slate-400">남은 카드: {queue.length}개 · 완료 {completedCount}개</p>
-      {current.attemptType === 'fill_blank' && current.exampleSentence ? (
+      {current.usage ? (
+        <UsageReviewCard key={current.reviewStateId + queue.length} lemma={current.usage.lemma} exercise={current.usage.exercise} onRate={handleRate} />
+      ) : current.attemptType === 'fill_blank' && current.exampleSentence ? (
         <FillBlankCard
           key={current.reviewStateId + queue.length}
           expressionFr={current.expressionFr}
