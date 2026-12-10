@@ -21,7 +21,8 @@ describe('admin check (server side)', () => {
     const forbidden = src.indexOf("jsonResponse({ error: 'forbidden'");
     expect(forbidden).toBeGreaterThan(0);
     expect(src.indexOf('await req.json()')).toBeGreaterThan(forbidden);
-    expect(src.indexOf('SUPABASE_SERVICE_ROLE_KEY);', src.indexOf('Deno.serve'))).toBeGreaterThan(forbidden);
+    // the service-role client (createClient(..., SUPABASE_SERVICE_ROLE_KEY) as unknown as Admin) is created only after the check
+    expect(src.indexOf('createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)', src.indexOf('Deno.serve'))).toBeGreaterThan(forbidden);
     expect(src).toContain('403');
   });
 });
