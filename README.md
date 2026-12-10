@@ -502,6 +502,14 @@ Editor(또는 `supabase db push`)에서 직접 실행한다 — 자동으로 적
     - 데이터 삭제 없음. **프론트 배포와 `writing-practice` 배포 전에 실행**
     - 원격 DB의 마이그레이션 이력 테이블이 비어 있으므로 `supabase db push` 금지(0001부터 재실행됨).
       SQL Editor 또는 `supabase db query --file`로 이 파일만 실행
+22. `0022_vocabulary_senses.sql` — 단어장 v3: `lemma_senses`(의미) · 분석 실행/검증 로그, `lemma_usages`에 구조 컬럼 추가,
+    `review_attempts.attempt_type`에 usage_* 유형 추가. 순수 추가, 재실행 안전(if not exists)
+23. `0023_roleplay.sql` — Simulation orale: 대화·대사·질문·핵심 표현·`roleplay_examples`·주제 어휘·학습 진행·세션·답변·오답 노트
+    (모두 소유자 전용 RLS), `expressions.source_type`에 `roleplay`, `ai_rate_limits.daily_roleplay_calls`
+24. `0024_roleplay_review_personalization.sql` — 대사 검토본·수정 이력, 오답 분석 컬럼, 6단계 숙련도, 답변 맥락,
+    부모 행 소유권까지 검사하는 RLS 강화
+    - **2026-12-10 운영 적용 완료** (각 파일을 트랜잭션으로 실행, 사전 점검·모의 적용·RLS 격리 테스트 통과).
+      절차·백업·롤백·검증 SQL: `docs/deploy/2026-12-roleplay/README.md`
 
 ## Edge Function 배포
 
