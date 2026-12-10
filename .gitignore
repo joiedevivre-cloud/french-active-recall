@@ -16,3 +16,7 @@ coverage/
 
 # local screenshots for review
 screenshots/
+
+# Playwright E2E output
+test-results/
+playwright-report/

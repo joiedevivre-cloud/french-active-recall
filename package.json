@@ -11,7 +11,8 @@
     "test": "vitest run",
     "import:csv": "tsx scripts/import-csv.ts",
     "backfill:analysis": "tsx scripts/backfill-analysis.ts",
-    "eval:analysis": "tsx scripts/eval-detailed-analysis.ts"
+    "eval:analysis": "tsx scripts/eval-detailed-analysis.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.0.0",
@@ -24,6 +25,8 @@
     "ts-fsrs": "^4.0.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@playwright/test": "^1.65.2",
     "@types/papaparse": "^5.0.0",
     "@types/react": "^18.0.0",
     "@types/react-dom": "^18.0.0",

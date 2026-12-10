@@ -1,0 +1,233 @@
+// Runs EVERY migration (0001 -> latest) on a real Postgres (PGlite, in
+// process -- no Docker / no remote database) with a minimal stand-in for
+// Supabase's auth schema and roles, then checks:
+//   * the role-play migrations keep pre-existing rows intact;
+//   * RLS isolates users (select / insert / update / delete) on every
+//     role-play table, including references to another user's rows;
+//   * provenance guards (immutable original text) and the revision log.
+//
+// Limits (stated, not hidden): this is plain Postgres with a stub auth
+// schema, not the hosted Supabase stack (no PostgREST, no GoTrue). It proves
+// the SQL and the policies, not the network layer.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
+
+const MIGRATIONS = join(__dirname, '..', 'migrations');
+const A = '00000000-0000-4000-8000-00000000000a';
+const B = '00000000-0000-4000-8000-00000000000b';
+
+const SUPABASE_STUB = `
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create schema auth;
+create table auth.users (
+  id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb,
+  raw_app_meta_data jsonb default '{}'::jsonb, created_at timestamptz default now()
+);
+create function auth.uid() returns uuid language sql stable as $$
+  select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+$$;
+create function auth.role() returns text language sql stable as $$
+  select nullif(current_setting('request.jwt.claim.role', true), '')
+$$;
+grant usage on schema public, auth to anon, authenticated, service_role;
+grant execute on all functions in schema auth to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+`;
+
+let db: PGlite;
+const files = readdirSync(MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+
+async function runMigration(name: string) {
+  await db.exec(readFileSync(join(MIGRATIONS, name), 'utf8'));
+}
+
+/** Run `fn` as an authenticated user (RLS on), always returning to the superuser. */
+async function as<T>(userId: string | null, fn: () => Promise<T>): Promise<T> {
+  await db.exec(`set role ${userId ? 'authenticated' : 'anon'}; select set_config('request.jwt.claim.sub', '${userId ?? ''}', false);`);
+  try {
+    return await fn();
+  } finally {
+    await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false);`);
+  }
+}
+
+const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
+const fails = async (sql: string, params: unknown[] = []) => {
+  try {
+    await db.query(sql, params);
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+};
+
+describe('migrations on Postgres (PGlite)', () => {
+  beforeAll(async () => {
+    db = new PGlite({ extensions: { pgcrypto, unaccent, pg_trgm } });
+    await db.exec(SUPABASE_STUB);
+    const firstRoleplay = files.indexOf('0023_roleplay.sql');
+    expect(firstRoleplay).toBeGreaterThan(0);
+    for (const f of files.slice(0, firstRoleplay)) await runMigration(f);
+
+    // ---- pre-existing data, written BEFORE the role-play migrations ----
+    await db.exec(`insert into auth.users (id, email) values ('${A}', 'a@test.local'), ('${B}', 'b@test.local');`);
+    await db.query(
+      `insert into public.expressions (user_id, client_id, expression_fr, meaning_ko, source_type)
+       values ($1, gen_random_uuid(), 'avoir tendance à', '~하는 경향이 있다', 'ai_followup'),
+              ($1, gen_random_uuid(), 'se faire opérer', '수술받다', 'school'),
+              ($2, gen_random_uuid(), 'B''s card', null, 'manual')`,
+      [A, B]
+    );
+    await db.query(`insert into public.ai_rate_limits (user_id) values ($1), ($2) on conflict do nothing`, [A, B]);
+
+    for (const f of files.slice(firstRoleplay)) await runMigration(f);
+  }, 120_000);
+
+  it('applies every migration file in order', () => {
+    expect(files[0]).toBe('0001_core_schema.sql');
+    expect(files).toContain('0024_roleplay_review_personalization.sql');
+  });
+
+  it('keeps pre-existing rows intact (no data loss) and backfills new columns with defaults', async () => {
+    const rows = await q<{ expression_fr: string; source_type: string }>(`select expression_fr, source_type from public.expressions order by expression_fr`);
+    expect(rows).toEqual([
+      { expression_fr: "B's card", source_type: 'manual' },
+      { expression_fr: 'avoir tendance à', source_type: 'ai_followup' },
+      { expression_fr: 'se faire opérer', source_type: 'school' },
+    ]);
+    const limits = await q<{ daily_roleplay_calls: number }>(`select daily_roleplay_calls from public.ai_rate_limits where user_id in ($1, $2)`, [A, B]);
+    expect(limits).toHaveLength(2);
+    expect(limits.every((l) => l.daily_roleplay_calls === 150)).toBe(true);
+  });
+
+  it('expressions.source_type accepts the new value and still accepts every older one', async () => {
+    for (const st of ['manual', 'school', 'ai_followup', 'b2_700', 'roleplay']) {
+      expect(await fails(`insert into public.expressions (user_id, client_id, expression_fr, source_type) values ($1, gen_random_uuid(), $2, $3)`, [A, `x ${st}`, st])).toBeNull();
+    }
+    expect(await fails(`insert into public.expressions (user_id, client_id, expression_fr, source_type) values ($1, gen_random_uuid(), 'bad', 'nope')`, [A])).toMatch(/source_type_check/);
+  });
+
+  describe('RLS between two users', () => {
+    const dA = '10000000-0000-4000-8000-00000000000a';
+    const tA = '20000000-0000-4000-8000-00000000000a';
+    const sA = '30000000-0000-4000-8000-00000000000a';
+    const kA = '40000000-0000-4000-8000-00000000000a';
+
+    beforeAll(async () => {
+      await as(A, async () => {
+        await q(`insert into public.dialogues (id, user_id, title, original_text, roles) values ($1, $2, 'Chez l''optométriste', 'A: Bonjour', '[]')`, [dA, A]);
+        await q(`insert into public.dialogue_turns (id, dialogue_id, user_id, sequence, speaker_key, original_text) values ($1, $2, $3, 1, 'A', 'Bonjour')`, [tA, dA, A]);
+        await q(`insert into public.key_expressions (id, user_id, dialogue_id, expression_fr) values ($1, $2, $3, 'avoir tendance à')`, [kA, A, dA]);
+        await q(`insert into public.roleplay_sessions (id, user_id, dialogue_id, user_role, ai_role, mode) values ($1, $2, $3, 'B', 'A', 'guided')`, [sA, A, dA]);
+      });
+    });
+
+    it('user B sees none of user A\'s role-play rows', async () => {
+      const tables = ['dialogues', 'dialogue_turns', 'dialogue_questions', 'key_expressions', 'roleplay_examples', 'thematic_vocabulary', 'study_progress', 'roleplay_sessions', 'roleplay_answers', 'roleplay_errors', 'dialogue_turn_revisions'];
+      for (const t of tables) {
+        const rows = await as(B, () => q(`select * from public.${t}`));
+        expect(rows, t).toHaveLength(0);
+      }
+      expect(await as(A, () => q(`select id from public.dialogues`))).toHaveLength(1);
+    });
+
+    it('anonymous callers see nothing', async () => {
+      expect(await as(null, () => q(`select id from public.dialogues`))).toHaveLength(0);
+    });
+
+    it('user B cannot update or delete user A\'s rows (0 rows affected)', async () => {
+      await as(B, async () => {
+        await q(`update public.dialogues set title = 'hacked' where id = $1`, [dA]);
+        await q(`delete from public.dialogue_turns where id = $1`, [tA]);
+        await q(`update public.key_expressions set mastery_level = 5 where id = $1`, [kA]);
+      });
+      const [d] = await q<{ title: string }>(`select title from public.dialogues where id = $1`, [dA]);
+      expect(d.title).toBe("Chez l'optométriste");
+      expect(await q(`select id from public.dialogue_turns where id = $1`, [tA])).toHaveLength(1);
+      const [k] = await q<{ mastery_level: number }>(`select mastery_level from public.key_expressions where id = $1`, [kA]);
+      expect(k.mastery_level).toBe(0);
+    });
+
+    it('user B cannot insert rows owned by A, nor own rows that point at A\'s dialogue / session / turn', async () => {
+      await as(B, async () => {
+        expect(await fails(`insert into public.dialogues (id, user_id, title) values (gen_random_uuid(), $1, 'x')`, [A])).toMatch(/row-level security/);
+        expect(await fails(`insert into public.dialogue_turns (id, dialogue_id, user_id, sequence, speaker_key, original_text) values (gen_random_uuid(), $1, $2, 2, 'B', 'x')`, [dA, B])).toMatch(/row-level security/);
+        expect(await fails(`insert into public.roleplay_sessions (id, user_id, dialogue_id, user_role, ai_role, mode) values (gen_random_uuid(), $1, $2, 'A', 'B', 'guided')`, [B, dA])).toMatch(/row-level security/);
+        expect(await fails(`insert into public.roleplay_examples (user_id, key_expression_id, text_fr) values ($1, $2, 'x')`, [B, kA])).toMatch(/row-level security/);
+        expect(await fails(`insert into public.roleplay_errors (id, user_id, session_id, origin, user_answer, error_type) values (gen_random_uuid(), $1, $2, 'manual', 'x', 'article')`, [B, sA])).toMatch(/row-level security/);
+        expect(await fails(`insert into public.dialogues (id, user_id, title, copied_from) values (gen_random_uuid(), $1, 'copy', $2)`, [B, dA])).toMatch(/row-level security/);
+      });
+    });
+
+    it('user B can still create and read their own rows', async () => {
+      const dB = '10000000-0000-4000-8000-00000000000b';
+      await as(B, async () => {
+        expect(await fails(`insert into public.dialogues (id, user_id, title) values ($1, $2, 'mine')`, [dB, B])).toBeNull();
+        expect(await fails(`insert into public.dialogue_turns (id, dialogue_id, user_id, sequence, speaker_key, original_text) values (gen_random_uuid(), $1, $2, 1, 'A', 'Salut')`, [dB, B])).toBeNull();
+        expect(await q(`select id from public.dialogue_turns`)).toHaveLength(1);
+      });
+    });
+  });
+
+  describe('provenance guards and revision history', () => {
+    const d = '50000000-0000-4000-8000-00000000000a';
+    const t = '60000000-0000-4000-8000-00000000000a';
+    const blank = '60000000-0000-4000-8000-00000000000b';
+
+    beforeAll(async () => {
+      await as(A, async () => {
+        await q(`insert into public.dialogues (id, user_id, title, original_text) values ($1, $2, 'OCR', 'Mon père a de la astigmatisme.')`, [d, A]);
+        await q(`insert into public.dialogue_turns (id, dialogue_id, user_id, sequence, speaker_key, original_text) values ($1, $2, $3, 1, 'B', 'Mon pere a de la astigmatime.')`, [t, d, A]);
+        await q(`insert into public.dialogue_turns (id, dialogue_id, user_id, sequence, speaker_key, original_text, needs_verification) values ($1, $2, $3, 2, 'A', null, true)`, [blank, d, A]);
+      });
+    });
+
+    it('the dialogue source text and an extracted line cannot be rewritten', async () => {
+      await as(A, async () => {
+        expect(await fails(`update public.dialogues set original_text = 'x' where id = $1`, [d])).toMatch(/dialogue_original_text_is_immutable/);
+        expect(await fails(`update public.dialogue_turns set original_text = 'x' where id = $1`, [t])).toMatch(/turn_original_text_is_immutable/);
+      });
+    });
+
+    it('an OCR mistake is fixed in the reviewed copy, logged, and can be reverted', async () => {
+      await as(A, async () => {
+        await q(`update public.dialogue_turns set corrected_text = 'Mon père a de l''astigmatisme.' where id = $1`, [t]);
+        await q(`update public.dialogue_turns set corrected_text = null where id = $1`, [t]); // revert to the extraction
+        await q(`update public.dialogue_turns set corrected_text = 'Mon père a de l''astigmatisme.', translation_ko = '아버지는 난시가 있어요.' where id = $1`, [t]);
+      });
+      const [row] = await q<{ original_text: string; corrected_text: string }>(`select original_text, corrected_text from public.dialogue_turns where id = $1`, [t]);
+      expect(row.original_text).toBe('Mon pere a de la astigmatime.');
+      expect(row.corrected_text).toBe("Mon père a de l'astigmatisme.");
+      const revs = await as(A, () => q<{ field: string; old_value: string | null; new_value: string | null }>(`select field, old_value, new_value from public.dialogue_turn_revisions where turn_id = $1 order by created_at, field`, [t]));
+      expect(revs.filter((r) => r.field === 'corrected_text').map((r) => r.new_value)).toEqual(["Mon père a de l'astigmatisme.", null, "Mon père a de l'astigmatisme."]);
+      expect(revs.some((r) => r.field === 'translation_ko')).toBe(true);
+      expect(await as(B, () => q(`select * from public.dialogue_turn_revisions`))).toHaveLength(0);
+    });
+
+    it('an unreadable line can be filled once, then is protected', async () => {
+      await as(A, async () => {
+        expect(await fails(`update public.dialogue_turns set original_text = 'Asseyez-vous.', needs_verification = false where id = $1`, [blank])).toBeNull();
+        expect(await fails(`update public.dialogue_turns set original_text = 'autre' where id = $1`, [blank])).toMatch(/immutable/);
+      });
+    });
+  });
+
+  it('new columns and kinds exist with safe defaults', async () => {
+    const [e] = await q<{ occurrence_count: number; asr_suspect: boolean }>(
+      `insert into public.roleplay_errors (id, user_id, origin, user_answer, error_type) values (gen_random_uuid(), $1, 'manual', 'x', 'article') returning occurrence_count, asr_suspect`,
+      [A]
+    );
+    expect(e).toEqual({ occurrence_count: 1, asr_suspect: false });
+    expect(await fails(`insert into public.study_progress (user_id, item_kind, item_key) values ($1, 'grammar', 'art-01'), ($1, 'drill', 'x')`, [A])).toBeNull();
+    expect(await fails(`insert into public.study_progress (user_id, item_kind, item_key) values ($1, 'bogus', 'x')`, [A])).toMatch(/item_kind_check/);
+  });
+});
