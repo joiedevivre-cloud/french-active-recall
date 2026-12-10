@@ -26,6 +26,16 @@ import TodayReview from '@/features/review/TodayReview';
 import AiChatPlaceholder from '@/features/ai-chat/AiChatPlaceholder';
 import SettingsPage from '@/features/settings/SettingsPage';
 import AdminPromptsPage from '@/features/admin/AdminPromptsPage';
+import RoleplayLayout from '@/features/roleplay/RoleplayLayout';
+import DialoguesPage from '@/features/roleplay/pages/DialoguesPage';
+import ExpressionsPage from '@/features/roleplay/pages/ExpressionsPage';
+import ListenPage from '@/features/roleplay/pages/ListenPage';
+import VariantsPage from '@/features/roleplay/pages/VariantsPage';
+import VocabPage from '@/features/roleplay/pages/VocabPage';
+import RoleplayPage from '@/features/roleplay/pages/RoleplayPage';
+import PromptPage from '@/features/roleplay/pages/PromptPage';
+import ErrorsPage from '@/features/roleplay/pages/ErrorsPage';
+import ProgressPage from '@/features/roleplay/pages/ProgressPage';
 
 export function AppRoutes() {
   return (
@@ -61,6 +71,18 @@ export function AppRoutes() {
                 <Route path="/ai-chat" element={<AiChatPlaceholder />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/admin/prompts" element={<AdminPromptsPage />} />
+                <Route path="/roleplay" element={<RoleplayLayout />}>
+                  <Route index element={<DialoguesPage />} />
+                  <Route path="expressions" element={<ExpressionsPage />} />
+                  <Route path="listen" element={<ListenPage />} />
+                  <Route path="variants" element={<VariantsPage />} />
+                  <Route path="vocab" element={<VocabPage />} />
+                  <Route path="play" element={<RoleplayPage />} />
+                  <Route path="prompt" element={<PromptPage />} />
+                  <Route path="exam" element={<RoleplayPage key="exam" exam />} />
+                  <Route path="errors" element={<ErrorsPage />} />
+                  <Route path="progress" element={<ProgressPage />} />
+                </Route>
               </Routes>
             </AppShell>
           </ProtectedRoute>
