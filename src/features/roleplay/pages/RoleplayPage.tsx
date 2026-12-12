@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
@@ -693,7 +694,7 @@ function Runner({
               <p className="text-xs text-slate-500">
                 {roleLabelOf(roles, step.speakerKey)} {step.adapted && <SourceBadge source="ai" />}
               </p>
-              <p className="text-lg">{showAiText ? step.text : '🔊 …'}</p>
+              <p className="text-lg">{showAiText ? <ClickableSentence text={step.text} tts={tts} role={step.speakerKey} /> : '🔊 …'}</p>
               {showAiText && !isExam && step.textKo && <p className="text-xs text-slate-500">{step.textKo}</p>}
               {aiWaiting && (
                 <Btn variant="primary" className="mt-2" onClick={() => (setAiWaiting(false), setState(aiSpoke(state, engine)))}>
@@ -730,7 +731,7 @@ function Runner({
                   {explain.a ? <p>{explain.a}</p> : <Spinner label="설명 준비 중" />}
                   {explain.ex.map((x) => (
                     <p key={x.text_fr}>
-                      <SpeakBtn tts={tts} text={x.text_fr} /> {x.text_fr} <span className="text-xs text-slate-500">{x.text_ko}</span>
+                      <SpeakBtn tts={tts} text={x.text_fr} /> <ClickableSentence text={x.text_fr} tts={tts} /> <span className="text-xs text-slate-500">{x.text_ko}</span>
                     </p>
                   ))}
                   <p className="mt-1 text-[11px] text-slate-500">설명이 끝났어요. 같은 질문에서 이어서 말해 보세요.</p>
@@ -893,7 +894,7 @@ function Runner({
           <ul className="text-sm">
             {history.map((h, i) => (
               <li key={i} className={h.who === 'me' ? 'text-indigo-700 dark:text-indigo-300' : ''}>
-                {h.who === 'me' ? '나' : 'AI'}: {h.text}
+                {h.who === 'me' ? '나' : 'AI'}: {h.who === 'ai' ? <ClickableSentence text={h.text} tts={tts} /> : h.text}
               </li>
             ))}
           </ul>
@@ -964,7 +965,7 @@ function FeedbackPanel({ fb, tts }: { fb: FeedbackView; tts: ReturnType<typeof u
           <p className={f.communicative_ok ? 'text-emerald-700' : 'text-red-600'}>{f.communicative_ok ? '✓ 의사소통 성공' : '✗ 질문에 맞는 답이 아니에요'}</p>
           {f.corrected_fr ? (
             <p>
-              교정: <b>{f.corrected_fr}</b> <SpeakBtn tts={tts} text={f.corrected_fr} />
+              교정: <b><ClickableSentence text={f.corrected_fr} tts={tts} /></b> <SpeakBtn tts={tts} text={f.corrected_fr} />
             </p>
           ) : (
             <p className="text-emerald-700">문법적으로 자연스러워요 — 고칠 곳 없음</p>
@@ -977,17 +978,17 @@ function FeedbackPanel({ fb, tts }: { fb: FeedbackView; tts: ReturnType<typeof u
           {f.explanation_ko && <p className="text-xs text-slate-600">{f.explanation_ko}</p>}
           {f.closer_to_original_fr && (
             <p className="text-xs">
-              원문에 가까운 표현: {f.closer_to_original_fr} <SpeakBtn tts={tts} text={f.closer_to_original_fr} />
+              원문에 가까운 표현: <ClickableSentence text={f.closer_to_original_fr} tts={tts} /> <SpeakBtn tts={tts} text={f.closer_to_original_fr} />
             </p>
           )}
           {f.natural_alternatives.map((a) => (
             <p key={a.text_fr} className="text-xs">
-              <SourceBadge source="ai" /> {a.text_fr} <span className="text-slate-500">{a.text_ko}</span> <SpeakBtn tts={tts} text={a.text_fr} />
+              <SourceBadge source="ai" /> <ClickableSentence text={a.text_fr} tts={tts} /> <span className="text-slate-500">{a.text_ko}</span> <SpeakBtn tts={tts} text={a.text_fr} />
             </p>
           ))}
           {f.new_expression && (
             <p className="text-xs">
-              🆕 새 표현: {f.new_expression.text_fr} — {f.new_expression.text_ko}
+              🆕 새 표현: <ClickableSentence text={f.new_expression.text_fr} tts={tts} /> — {f.new_expression.text_ko}
             </p>
           )}
         </>

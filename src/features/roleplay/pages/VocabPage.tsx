@@ -10,6 +10,7 @@ import { blankExpression, multipleChoice, shuffle } from '../core/quiz';
 import { compareAnswer } from '../core/textMatch';
 import { isDue, todayIso } from '../core/mastery';
 import type { StudyProgressRow, VocabSection } from '../types';
+import { ForvoButton } from '@/components/ForvoButton';
 
 type Mode = 'list' | 'fr_ko' | 'ko_fr' | 'listen' | 'repeat' | 'blank' | 'describe';
 const MODES: [Mode, string][] = [
@@ -134,6 +135,7 @@ export default function VocabPage() {
                 <SpeakBtn tts={tts} text={v.fr} />
                 <span className="flex-1">
                   <span className="font-semibold">{v.fr}</span> {showKo && <span className="text-slate-500">— {v.ko}</span>}
+                  <ForvoButton word={v.fr} className="ml-1 px-2 py-0.5 text-[11px]" />
                   {v.ex && (
                     <span className="block text-xs text-slate-600">
                       <button type="button" onClick={() => void tts.say(v.ex!)}>

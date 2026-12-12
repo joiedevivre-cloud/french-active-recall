@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import { describeRoleplayError, roleplayApi } from '../client';
 import { deleteExample, useInvalidate } from '../data';
@@ -62,10 +63,11 @@ export function ExamplesBlock({ expr, examples, tts, showKo, showFr, canGenerate
             <input type="checkbox" className="mt-1" checked={sel.has(e.id)} onChange={() => setSel((s) => new Set(s.has(e.id) ? [...s].filter((x) => x !== e.id) : [...s, e.id]))} aria-label="반복 선택" />
             <SpeakBtn tts={tts} text={e.text_fr} />
             <span className="flex-1">
-              {showFr ? e.text_fr : '• • •'} {e.is_quebec && <span className="rounded bg-sky-100 px-1 text-[10px] text-sky-800">Québec</span>}
+              {showFr ? <ClickableSentence text={e.text_fr} tts={tts} selKey={`example:${e.id}`} /> : '• • •'} {e.is_quebec && <span className="rounded bg-sky-100 px-1 text-[10px] text-sky-800">Québec</span>}
               {showKo && e.text_ko && <span className="block text-xs text-slate-500">{e.text_ko}</span>}
               <span className="block text-[10px] text-slate-400">
                 <SourceBadge source={e.source_type} /> {e.level} {e.topic}
+                {e.structure && <span className="block font-mono text-[10px] text-indigo-500">{e.structure}</span>}
               </span>
             </span>
             <button type="button" className="text-xs text-slate-400" aria-label="예문 삭제" onClick={() => void deleteExample(e.id).then(() => invalidate('rp-examples'))}>
@@ -79,7 +81,7 @@ export function ExamplesBlock({ expr, examples, tts, showKo, showFr, canGenerate
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">비교 학습: {contrast[0].topic}</p>
           {contrast.map((c) => (
             <p key={c.id} className="mt-1">
-              <SpeakBtn tts={tts} text={c.text_fr} /> {c.text_fr}
+              <SpeakBtn tts={tts} text={c.text_fr} /> <ClickableSentence text={c.text_fr} tts={tts} selKey={`contrast:${c.id}`} />
               <span className="block pl-6 text-xs text-slate-600">
                 {c.text_ko} — {c.difference_ko}
               </span>

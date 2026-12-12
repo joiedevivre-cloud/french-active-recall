@@ -1,3 +1,5 @@
+import { claimSpeech } from '@/lib/speechBus';
+
 /**
  * Browser TTS for French: a fr-CA voice when the device has one, otherwise
  * fr-FR, otherwise any French voice. This is the device's own synthetic
@@ -5,12 +7,13 @@
  */
 export function speakFrench(text: string): void {
   if (typeof window === 'undefined' || !window.speechSynthesis || !text.trim()) return;
-  const utterance = new SpeechSynthesisUtterance(text);
-  const voices = window.speechSynthesis.getVoices();
-  const voice = voices.find((v) => v.lang === 'fr-CA') ?? voices.find((v) => v.lang === 'fr-FR') ?? voices.find((v) => v.lang.startsWith('fr'));
-  utterance.voice = voice ?? null;
-  utterance.lang = voice?.lang ?? 'fr-CA';
+  claimSpeech(null);
+  const { voice, blocked } = frenchVoiceFor(window.speechSynthesis.getVoices(), 'fr-CA');
   window.speechSynthesis.cancel();
+  if (blocked) return; // never read French with an English (or other) voice
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.voice = voice;
+  utterance.lang = voice?.lang ?? 'fr-CA';
   window.speechSynthesis.speak(utterance);
 }
 
@@ -26,10 +29,15 @@ export function youglishUrl(word: string): string {
 export function speakFrenchLoop(text: string, onStateChange?: (playing: boolean) => void): { stop: () => void } {
   if (typeof window === 'undefined' || !window.speechSynthesis || !text.trim()) return { stop: () => {} };
   let stopped = false;
-  const voices = window.speechSynthesis.getVoices();
-  const voice = voices.find((v) => v.lang === 'fr-CA') ?? voices.find((v) => v.lang === 'fr-FR') ?? voices.find((v) => v.lang.startsWith('fr'));
+  const stopLoop = () => {
+    stopped = true;
+    window.speechSynthesis.cancel();
+    onStateChange?.(false);
+  };
+  claimSpeech(stopLoop);
+  const { voice, blocked } = frenchVoiceFor(window.speechSynthesis.getVoices(), 'fr-CA');
   const playOnce = () => {
-    if (stopped) return;
+    if (stopped || blocked) return;
     const u = new SpeechSynthesisUtterance(text);
     u.voice = voice ?? null;
     u.lang = voice?.lang ?? 'fr-CA';
@@ -41,13 +49,7 @@ export function speakFrenchLoop(text: string, onStateChange?: (playing: boolean)
   window.speechSynthesis.cancel();
   onStateChange?.(true);
   playOnce();
-  return {
-    stop: () => {
-      stopped = true;
-      window.speechSynthesis.cancel();
-      onStateChange?.(false);
-    },
-  };
+  return { stop: stopLoop };
 }
 
 // ---- 듣기 · 따라 말하기 (accent / speed / repeat) -------------------------------
@@ -84,6 +86,22 @@ export function pickFrenchVoice<V extends VoiceLike>(voices: readonly V[], accen
   const french = voices.filter((v) => normLang(v.lang).startsWith('fr'));
   const preferred = french.filter((v) => normLang(v.lang) === (accent === 'fr-CA' ? 'fr-fr' : 'fr-ca'));
   return { voice: best(preferred.length ? preferred : french), matched: false };
+}
+
+/**
+ * The French voice to read with. `blocked` = the device lists voices but none
+ * is French: then nothing is spoken, because the browser would read the
+ * French text with its default (often English) voice. An explicitly chosen
+ * voice is used only if it really is French. When the list is empty (voices
+ * not loaded / not reported), the browser gets lang=fr-* and decides.
+ */
+export function frenchVoiceFor<V extends VoiceLike & { voiceURI?: string }>(voices: readonly V[], accent: FrenchAccent, voiceURI?: string | null): { voice: V | null; blocked: boolean } {
+  if (voiceURI) {
+    const chosen = voices.find((v) => v.voiceURI === voiceURI && normLang(v.lang).startsWith('fr'));
+    if (chosen) return { voice: chosen, blocked: false };
+  }
+  const { voice } = pickFrenchVoice(voices, accent);
+  return { voice, blocked: voices.length > 0 && !voice };
 }
 
 /** Voices load asynchronously on Chrome/Android: wait briefly for them. */
@@ -128,9 +146,24 @@ export function playFrench(
     finished = true;
     opts.onDone?.(completed);
   };
+  const handle: PlaybackHandle = {
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
+      synth.cancel();
+      finish(false);
+    },
+  };
+  claimSpeech(handle.stop);
   void loadVoices().then((voices) => {
     if (stopped) return;
-    const { voice } = pickFrenchVoice(voices, opts.accent);
+    const { voice, blocked } = frenchVoiceFor(voices, opts.accent);
+    if (blocked) {
+      synth.cancel();
+      finish(false);
+      return;
+    }
     const playOnce = () => {
       if (stopped) return;
       count += 1;
@@ -154,13 +187,5 @@ export function playFrench(
     // Android Chrome drops an utterance queued in the same tick as cancel()
     timer = window.setTimeout(playOnce, 60);
   });
-  return {
-    stop: () => {
-      if (stopped) return;
-      stopped = true;
-      if (timer !== null) window.clearTimeout(timer);
-      synth.cancel();
-      finish(false);
-    },
-  };
+  return handle;
 }

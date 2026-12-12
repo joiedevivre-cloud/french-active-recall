@@ -1,15 +1,9 @@
+import { speakFrench } from '@/lib/speech';
 import type { AnalyzedSentence } from '../../../../supabase/functions/_shared/reviewFollowup';
 import { alignSegments, ROLE_STYLES } from './segments';
 
 function speak(text: string) {
-  if (typeof window === 'undefined' || !window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(text);
-  const voices = window.speechSynthesis.getVoices();
-  const v = voices.find((x) => x.lang === 'fr-CA') ?? voices.find((x) => x.lang.startsWith('fr'));
-  u.voice = v ?? null;
-  u.lang = v?.lang ?? 'fr-FR';
-  window.speechSynthesis.cancel();
-  window.speechSynthesis.speak(u);
+  speakFrench(text);
 }
 
 /** A French sentence with each component colored by role and its French grammar tag right under it. */

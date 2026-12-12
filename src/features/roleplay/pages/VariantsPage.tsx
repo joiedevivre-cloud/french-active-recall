@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import { useRoleplay } from '../RoleplayContext';
 import { NeedDialogue } from '../RoleplayLayout';
@@ -82,7 +83,7 @@ export default function VariantsPage() {
                     <div key={v.id} className="ml-3 flex items-start gap-1 rounded-lg bg-slate-50 p-2 text-sm dark:bg-slate-800">
                       <SpeakBtn tts={tts} text={v.text_fr} role={t.speaker_key} />
                       <span className="flex-1">
-                        {v.text_fr} {v.is_quebec && <span className="rounded bg-sky-100 px-1 text-[10px] text-sky-800">Québec</span>}
+                        <ClickableSentence text={v.text_fr} tts={tts} role={t.speaker_key} /> {v.is_quebec && <span className="rounded bg-sky-100 px-1 text-[10px] text-sky-800">Québec</span>}
                         {showKo && v.text_ko && <span className="block text-xs text-slate-500">{v.text_ko}</span>}
                         <span className="block text-[11px] text-slate-500">
                           {v.structure && <>구조: {v.structure} · </>}

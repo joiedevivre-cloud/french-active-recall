@@ -4,6 +4,7 @@
 // back. Sentences the learner keeps getting wrong are added automatically.
 // No pronunciation score: there is no acoustic analysis in this app.
 import { useMemo, useState } from 'react';
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useAuth } from '@/contexts/AuthContext';
 import { addDrillSentence, saveDrillSteps, useErrors, useInvalidate, useProgress, type DialogueBundle } from '../data';
 import { chunkLadder, expressionCoreOf } from '../core/speakingDrill';
@@ -125,7 +126,7 @@ export function SpeakingDrill({ bundle, tts }: { bundle: DialogueBundle | null; 
           <p className="text-xs font-semibold text-indigo-600">
             단계 {cur + 1}/{steps.length}
           </p>
-          <p className="text-base">{hide ? '(숨김 — 기억해서 말해 보세요)' : step.text}</p>
+          <p className="text-base">{hide ? '(숨김 — 기억해서 말해 보세요)' : <ClickableSentence text={step.text} tts={tts} selKey={`drill:${sentence}:${cur}`} />}</p>
           <div className="flex flex-wrap gap-1.5">
             <Btn className="text-xs" onClick={() => void tts.say(step.text)}>
               🔊 이 단계 듣기

@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,6 +9,7 @@ import { useVocabularyData, VOCABULARY_QUERY_KEY } from '@/features/vocabulary/u
 import { complementLabelFr, complementLabelKo, posLabel, registerLabel } from '@/lib/grammarTerms';
 import { speakFrench } from '@/lib/speech';
 import { YouglishSearch } from '@/components/YouglishSearch';
+import { ForvoButton } from '@/components/ForvoButton';
 import { youglishCandidates } from '@/lib/youglish';
 
 interface UsageDetail {
@@ -91,7 +93,6 @@ export default function VocabularyDetailPage() {
   });
 
   const exprById = useMemo(() => new Map((data?.expressions ?? []).map((e) => [e.id, e])), [data]);
-  const analysisByExpr = useMemo(() => new Map(analyses.map((a) => [a.expression_id, a])), [analyses]);
   const latestAnalysis = useMemo(
     () => [...analyses].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null,
     [analyses]
@@ -191,11 +192,11 @@ export default function VocabularyDetailPage() {
             {entry.isFavorite ? '⭐' : '☆'}
           </button>
         </div>
-        {lemma.pronunciation_ipa && <p className="mt-1 text-sm text-slate-500">{lemma.pronunciation_ipa}</p>}
         <div className="mt-2 flex flex-wrap gap-2 text-sm">
           <button onClick={() => speakFrench(lemma.lemma)} className="rounded-full border border-slate-300 px-3 py-1 dark:border-slate-700">
             🔊 듣기
           </button>
+          <ForvoButton word={lemma.lemma} className="px-3 text-sm" />
           <YouglishSearch variant="chip" queries={[lemma.lemma]} />
         </div>
         <div className="mt-3 flex flex-col gap-1 text-xs text-slate-400">
@@ -274,18 +275,20 @@ export default function VocabularyDetailPage() {
                       <ul className="flex flex-col gap-2">
                         {sentenceIds.map((id) => {
                           const expr = exprById.get(id);
-                          const a = analysisByExpr.get(id);
                           if (!expr) return null;
                           return (
                             <li key={id} className="flex items-start gap-2">
                               <button onClick={() => speakFrench(expr.expression_fr)} className="shrink-0" aria-label="듣기">
                                 🔊
                               </button>
-                              <Link to={`/expression/${id}`} className="min-w-0 flex-1">
-                                <p className="break-words font-medium">{expr.expression_fr}</p>
-                                {expr.meaning_ko && <p className="text-xs text-slate-500">{expr.meaning_ko}</p>}
-                                {a?.pronunciation_ipa && <p className="break-words text-xs text-slate-400">{a.pronunciation_ipa}</p>}
-                              </Link>
+                              <div className="min-w-0 flex-1">
+                                <p className="break-words font-medium">
+                                  <ClickableSentence text={expr.expression_fr} selKey={`vocab-sentence:${id}`} />
+                                </p>
+                                <Link to={`/expression/${id}`} className="block text-xs text-slate-500">
+                                  {expr.meaning_ko ?? '표현 열기'} <span className="text-blue-600 dark:text-blue-400">›</span>
+                                </Link>
+                              </div>
                               {usageDetails.length > 1 && (
                                 <select
                                   value={usage.id}
@@ -313,9 +316,10 @@ export default function VocabularyDetailPage() {
                         {usage.ai_example_sentences.map((ex, i) => (
                           <li key={i} className="text-xs">
                             <span className="mr-1 rounded bg-slate-100 px-1 text-slate-500 dark:bg-slate-800">AI 예문</span>
-                            <button onClick={() => speakFrench(ex.fr)} className="text-left">
-                              🔊 {ex.fr}
-                            </button>
+                            <button onClick={() => speakFrench(ex.fr)} aria-label="듣기">
+                              🔊
+                            </button>{' '}
+                            <ClickableSentence text={ex.fr} />
                             <span className="text-slate-500"> — {ex.ko}</span>
                           </li>
                         ))}

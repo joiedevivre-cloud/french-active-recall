@@ -115,6 +115,9 @@ export function TtsControls({ tts, compact }: { tts: Tts; compact?: boolean }) {
   if (!tts.supported) return <p className="text-xs text-red-500">이 브라우저는 음성 합성(TTS)을 지원하지 않아요.</p>;
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {tts.voices && tts.voices.length === 0 && (
+        <p className="w-full text-xs text-red-600">이 기기에서 프랑스어 음성을 찾지 못해 재생하지 않아요 (영어 음성으로 잘못 읽히지 않도록). 기기 설정에서 프랑스어 음성을 설치하세요.</p>
+      )}
       <Select label="속도" value={tts.prefs.rate} onChange={(rate) => tts.setPrefs({ rate })} options={PLAY_RATES.map((r) => ({ value: r, label: `${r}x` }))} />
       {!compact && (
         <>

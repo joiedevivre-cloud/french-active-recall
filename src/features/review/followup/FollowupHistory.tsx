@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
@@ -26,7 +27,7 @@ export function FollowupHistory({ expressionId }: { expressionId: string }) {
               <p>{new Date(t.created_at).toLocaleString('ko-KR')}</p>
               {t.context.prompt_ko && <p className="mt-1">문제: {t.context.prompt_ko}</p>}
               {t.context.user_answer_fr && <p>내 답변: {t.context.user_answer_fr}</p>}
-              {t.context.correction?.corrected_fr && <p>모범 답안: {t.context.correction.corrected_fr}</p>}
+              {t.context.correction?.corrected_fr && <p>모범 답안: <ClickableSentence text={t.context.correction.corrected_fr} /></p>}
             </div>
             {t.review_followup_messages.map((m, i) =>
               m.role === 'user' ? (

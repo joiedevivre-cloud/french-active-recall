@@ -32,6 +32,7 @@ async function call<T>(action: string, body: Record<string, unknown>): Promise<O
 /** Korean message for an error code from the function. */
 export function describeRoleplayError(code: string): string {
   if (/ai_disabled/.test(code)) return 'AI 기능이 일시 중지되어 있어요. 프롬프트 복사 방식(Générateur de prompt)으로 외부 AI에서 연습할 수 있어요.';
+  if (/word_daily_limit/.test(code)) return '오늘 단어 뜻 분석 한도를 다 썼어요 (역할극 AI 한도와는 별도). 이미 분석한 단어는 계속 볼 수 있어요.';
   if (/daily_limit|daily_budget/.test(code)) return '오늘 AI 사용량을 다 썼어요. 내일 다시 시도하거나 프롬프트 복사 방식을 이용하세요.';
   if (/monthly_budget/.test(code)) return '이번 달 AI 예산을 다 썼어요.';
   if (/concurrent/.test(code)) return '이전 AI 요청을 처리 중이에요. 잠시 후 다시 눌러 주세요.';
@@ -41,6 +42,7 @@ export function describeRoleplayError(code: string): string {
   if (/unsupported_attachment/.test(code)) return '이미지(PNG/JPG/WebP) 또는 PDF만 올릴 수 있어요.';
   if (/input_too_long/.test(code)) return '텍스트가 너무 길어요 (2만 자 이하).';
   if (/output_truncated/.test(code)) return 'AI 응답이 너무 길어 잘렸어요. 대화문을 나눠서 분석해 주세요.';
+  if (/unknown_action/.test(code)) return '서버의 roleplay 기능이 이 버전보다 오래됐어요 (supabase functions deploy roleplay 필요).';
   if (/not_found|Requested function was not found|404/.test(code)) return '서버에 roleplay 기능이 아직 배포되지 않았어요 (supabase functions deploy roleplay).';
   if (/network|Failed to fetch/i.test(code)) return '인터넷 연결을 확인해 주세요.';
   return `AI 요청 실패 (${code})`;
@@ -113,7 +115,18 @@ export const roleplayApi = {
     call<{ items: ThematicVocabRow[]; categoryLabel: string }>('vocab', input),
   explain: (input: { question: string; promptFr: string | null; expectedFr: string | null; topic: string | null }) =>
     call<{ explanation: { answer_ko: string; examples: { text_fr: string; text_ko: string }[] } }>('explain', input),
+  /** Meaning / POS / lemma of a word tapped in a sentence -- only when the learner asks; nothing stored server-side. */
+  word: (word: string, sentence: string) => call<{ word: WordInfo; cached: boolean }>('word', { word, sentence }),
 };
+
+export interface WordInfo {
+  lemma: string;
+  part_of_speech: string;
+  gender: 'm' | 'f' | null;
+  meaning_ko: string;
+  context_meaning_ko: string;
+  form_note_ko: string | null;
+}
 
 /** Reads a File as a data URL; images are downscaled so a textbook photo stays well under the size cap. */
 export async function fileToAttachment(file: File): Promise<Attachment> {

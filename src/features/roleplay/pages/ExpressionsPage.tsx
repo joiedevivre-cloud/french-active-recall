@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRoleplay } from '../RoleplayContext';
@@ -129,10 +130,14 @@ function ExpressionCard({
     <Card className="flex flex-col gap-1">
       <div className="flex items-start gap-2">
         <SpeakBtn tts={tts} text={e.expression_fr.split('+')[0].trim()} onPlayed={listen} />
-        <button type="button" className="flex-1 text-left" onClick={() => setOpen((o) => !o)}>
-          <span className="block font-bold">{showFr ? e.expression_fr : '• • •'}</span>
+        {/* tapping the card opens it; tapping a word plays that word (ClickableSentence stops the click) */}
+        <div className="flex-1 cursor-pointer text-left" onClick={() => setOpen((o) => !o)}>
+          <span className="block font-bold">{showFr ? <ClickableSentence text={e.expression_fr} tts={tts} selKey={`kexpr:${e.id}`} /> : '• • •'}</span>
           {showKo && <span className="block text-sm text-slate-600">{e.expression_ko}</span>}
-        </button>
+          <button type="button" className="text-[11px] text-slate-400" aria-expanded={open}>
+            {open ? '접기 ▴' : '자세히 ▾'}
+          </button>
+        </div>
         <SourceBadge source={e.source_type} />
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
@@ -145,7 +150,7 @@ function ExpressionCard({
           {e.structure && <p className="text-sm">문법 패턴: <span className="font-mono">{e.structure}</span></p>}
           {e.source_sentence_fr && (
             <p className="text-sm">
-              <SpeakBtn tts={tts} text={e.source_sentence_fr} onPlayed={listen} /> 교재 문장: {showFr ? e.source_sentence_fr : '• • •'}
+              <SpeakBtn tts={tts} text={e.source_sentence_fr} onPlayed={listen} /> 교재 문장: {showFr ? <ClickableSentence text={e.source_sentence_fr} tts={tts} selKey={`ksrc:${e.id}`} /> : '• • •'}
             </p>
           )}
           {e.grammar_note && <p className="text-xs text-slate-600">{e.grammar_note}</p>}

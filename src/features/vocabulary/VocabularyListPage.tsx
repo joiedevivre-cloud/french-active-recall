@@ -12,6 +12,7 @@ import {
 } from '@/features/vocabulary/vocabularyIndex';
 import { posLabel } from '@/lib/grammarTerms';
 import { useScrollRestore } from '@/lib/useScrollRestore';
+import { ForvoButton } from '@/components/ForvoButton';
 
 /**
  * /vocabulary -- 단어장 list. Read-only over existing data (no AI calls).
@@ -103,11 +104,8 @@ export default function VocabularyListPage() {
 
       <ul className="flex flex-col gap-2">
         {visible.map((e) => (
-          <li key={e.lemma.id}>
-            <Link
-              to={`/vocabulary/${e.lemma.id}`}
-              className="block rounded-2xl border border-slate-200 p-3 dark:border-slate-800"
-            >
+          <li key={e.lemma.id} className="flex items-start gap-2 rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+            <Link to={`/vocabulary/${e.lemma.id}`} className="block min-w-0 flex-1">
               <div className="flex items-baseline gap-2">
                 <span className="text-base font-semibold">{e.lemma.lemma}</span>
                 {e.lemma.part_of_speech && <span className="text-xs text-slate-400">{posLabel(e.lemma.part_of_speech)}</span>}
@@ -125,6 +123,7 @@ export default function VocabularyListPage() {
                 )}
               </p>
             </Link>
+            <ForvoButton word={e.lemma.lemma} />
           </li>
         ))}
       </ul>

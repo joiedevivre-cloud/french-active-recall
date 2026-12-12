@@ -1,8 +1,10 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import type { DbRating } from '@/lib/fsrs';
 import { normalizeFr } from '@/lib/normalizeFr';
 import { RatingButtons } from '@/features/review/cards/RatingButtons';
 import { YouglishSearch } from '@/components/YouglishSearch';
+import { ForvoButton } from '@/components/ForvoButton';
 
 interface FillBlankCardProps {
   expressionFr: string;
@@ -51,11 +53,13 @@ export function FillBlankCard({ expressionFr, exampleSentence, youglishQueries =
           <p className={`text-center text-lg font-semibold ${isCorrect ? 'text-green-600' : 'text-red-500'}`}>
             정답: {expressionFr}
           </p>
-          {youglishQueries.length > 0 && (
-            <div className="flex justify-center">
-              <YouglishSearch queries={youglishQueries} />
-            </div>
-          )}
+          <p className="rounded-2xl bg-slate-50 p-3 text-center text-lg dark:bg-slate-900">
+            <ClickableSentence text={exampleSentence} selKey={`review-blank:${exampleSentence}`} />
+          </p>
+          <div className="flex flex-wrap items-start justify-center gap-3">
+            <ForvoButton word={expressionFr} />
+            {youglishQueries.length > 0 && <YouglishSearch queries={youglishQueries} />}
+          </div>
           <RatingButtons onRate={(rating) => onRate(rating, false, Date.now() - startedAt)} />
         </>
       )}

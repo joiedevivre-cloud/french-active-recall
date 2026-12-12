@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import type { CorrectionResult } from '@/features/today/writingPracticeClient';
 import { SegmentedSentence } from '@/features/review/followup/SegmentedSentence';
 import { SEGMENT_ROLES, type SegmentRole } from '../../../../supabase/functions/_shared/reviewFollowup';
@@ -51,14 +52,14 @@ export function CorrectionView({
       {correction.corrected_fr && (
         <div className="rounded-2xl border border-green-200 p-4 dark:border-green-800">
           <p className="text-sm text-slate-400">교정된 문장</p>
-          <p className="mt-1 font-medium">{correction.corrected_fr}</p>
+          <p className="mt-1 font-medium"><ClickableSentence text={correction.corrected_fr} /></p>
         </div>
       )}
 
       {modelAnswerFr && modelAnswerFr !== correction.corrected_fr && (
         <div className="rounded-2xl border border-blue-200 p-4 dark:border-blue-900">
           <p className="text-sm text-slate-400">AI 모범 답안 (여러 정답 중 하나)</p>
-          <p className="mt-1 font-medium">{modelAnswerFr}</p>
+          <p className="mt-1 font-medium"><ClickableSentence text={modelAnswerFr} /></p>
           {onSpeakModel && (
             <button onClick={() => onSpeakModel(modelAnswerFr)} className="mt-1 text-xs text-blue-600 dark:text-blue-400">
               🔊 듣기

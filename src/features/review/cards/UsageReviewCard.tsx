@@ -1,7 +1,9 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useEffect, useState } from 'react';
 import type { DbRating } from '@/lib/fsrs';
 import { RatingButtons } from '@/features/review/cards/RatingButtons';
 import { speakFrench } from '@/lib/speech';
+import { ForvoButton } from '@/components/ForvoButton';
 import { isCorrect, type UsageExercise } from '@/features/review/usageExercises';
 
 const TYPE_LABEL: Record<UsageExercise['type'], string> = {
@@ -39,9 +41,12 @@ export function UsageReviewCard({ lemma, exercise, onRate }: { lemma: string; ex
   return (
     <div className="flex flex-col gap-5">
       <div className="rounded-3xl border border-slate-200 p-6 dark:border-slate-800">
-        <p className="text-xs text-slate-400">
-          단어장 · {lemma} · {TYPE_LABEL[exercise.type]}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-slate-400">
+            단어장 · {lemma} · {TYPE_LABEL[exercise.type]}
+          </p>
+          <ForvoButton word={lemma} />
+        </div>
         <p className="mt-2 whitespace-pre-line text-sm text-slate-500">{exercise.promptKo}</p>
         {exercise.front && <p className="mt-3 whitespace-pre-line text-xl font-semibold">{exercise.front}</p>}
         {exercise.audio && (
@@ -52,7 +57,9 @@ export function UsageReviewCard({ lemma, exercise, onRate }: { lemma: string; ex
         {revealed && (
           <div className="mt-4 border-t border-slate-100 pt-3 text-left dark:border-slate-800">
             {correct !== null && <p className={`text-sm font-semibold ${correct ? 'text-emerald-600' : 'text-rose-500'}`}>{correct ? '정답이에요' : '다시 확인해 보세요'}</p>}
-            <p className="mt-1 whitespace-pre-line font-medium">{exercise.answerFr}</p>
+            <p className="mt-1 whitespace-pre-line font-medium">
+              <ClickableSentence text={exercise.answerFr} selKey={`review-usage:${exercise.answerFr}`} />
+            </p>
             {exercise.answerKo && <p className="text-sm text-slate-500">{exercise.answerKo}</p>}
           </div>
         )}

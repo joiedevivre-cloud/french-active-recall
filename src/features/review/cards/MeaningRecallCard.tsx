@@ -1,7 +1,9 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import type { DbRating } from '@/lib/fsrs';
 import { RatingButtons } from '@/features/review/cards/RatingButtons';
 import { YouglishSearch } from '@/components/YouglishSearch';
+import { ForvoButton } from '@/components/ForvoButton';
 
 interface MeaningRecallCardProps {
   expressionFr: string;
@@ -19,7 +21,11 @@ export function MeaningRecallCard({ expressionFr, meaningKo, youglishQueries = [
   return (
     <div className="flex flex-col gap-6">
       <div className="rounded-3xl border border-slate-200 p-8 text-center dark:border-slate-800">
-        <p className="text-2xl font-semibold">{expressionFr}</p>
+        {/* meaning lookup only after 뜻 확인, so the panel never gives the answer away */}
+        <p className="text-2xl font-semibold">
+          <ClickableSentence text={expressionFr} allowLookup={revealed} selKey={`review-front:${expressionFr}`} />
+        </p>
+        <ForvoButton word={expressionFr} className="mt-3" />
         {revealed && <p className="mt-4 text-lg text-slate-500">{meaningKo ?? '(한국어 뜻 없음)'}</p>}
         {revealed && youglishQueries.length > 0 && (
           <div className="mt-4 text-left">

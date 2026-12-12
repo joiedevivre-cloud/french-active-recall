@@ -3,7 +3,7 @@
 // once and nothing queued plays afterwards. The speaking itself is injected
 // so the scheduling is testable without a browser.
 
-import { loadVoices } from '@/lib/speech';
+import { frenchVoiceFor, loadVoices } from '@/lib/speech';
 
 export interface PlaylistItem {
   key: string;
@@ -33,11 +33,21 @@ export interface PlaylistOptions {
 
 export interface PlaylistHandle {
   stop: () => void;
+  /**
+   * Pause cuts the current line (browser speechSynthesis.pause() is not
+   * reliable on Android) and resume() replays that line from its start.
+   */
+  pause: () => void;
+  resume: () => void;
   readonly done: Promise<boolean>;
 }
 
 export function runPlaylist(opts: PlaylistOptions): PlaylistHandle {
-  const signal = { stopped: false };
+  const signal = { stopped: false, paused: false };
+  let wakeUp: (() => void) | null = null;
+  const untilResumed = async () => {
+    while (signal.paused && !signal.stopped) await new Promise<void>((r) => (wakeUp = r));
+  };
   let resolveDone!: (v: boolean) => void;
   const done = new Promise<boolean>((r) => (resolveDone = r));
   let finished = false;
@@ -53,6 +63,7 @@ export function runPlaylist(opts: PlaylistOptions): PlaylistHandle {
     await opts.wait(60, signal);
     for (let round = 1; opts.rounds === 0 || round <= opts.rounds; round++) {
       for (let i = 0; i < opts.items.length; i++) {
+        await untilResumed();
         if (signal.stopped) return finish(false);
         opts.onItem?.(i, round);
         try {
@@ -61,6 +72,11 @@ export function runPlaylist(opts: PlaylistOptions): PlaylistHandle {
           /* a failing line must not end the loop */
         }
         if (signal.stopped) return finish(false);
+        if (signal.paused) {
+          // cut off by pause(): say this line again once resumed
+          i--;
+          continue;
+        }
         const last = i === opts.items.length - 1 && opts.rounds !== 0 && round === opts.rounds;
         if (!last) await opts.wait(opts.gapMs, signal);
       }
@@ -72,8 +88,19 @@ export function runPlaylist(opts: PlaylistOptions): PlaylistHandle {
   return {
     stop: () => {
       signal.stopped = true;
+      wakeUp?.();
       cancelSpeech();
       finish(false);
+    },
+    pause: () => {
+      if (signal.stopped || signal.paused) return;
+      signal.paused = true;
+      cancelSpeech();
+    },
+    resume: () => {
+      if (!signal.paused) return;
+      signal.paused = false;
+      wakeUp?.();
     },
     done,
   };
@@ -124,12 +151,10 @@ export function browserSpeak(fallbackLang: 'fr-CA' | 'fr-FR'): SpeakFn {
     new Promise<void>((resolve) => {
       const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
       if (!synth || signal.stopped || !item.text.trim()) return resolve();
-      const all = synth.getVoices();
-      const voice =
-        (item.voiceURI ? all.find((v) => v.voiceURI === item.voiceURI) : undefined) ??
-        all.find((v) => v.lang.replace('_', '-') === fallbackLang) ??
-        all.find((v) => v.lang.toLowerCase().startsWith('fr')) ??
-        null;
+      // French voice only (chosen one if it is French, else the best fr-CA / fr-FR);
+      // a device without any French voice plays nothing rather than an English reading
+      const { voice, blocked } = frenchVoiceFor(synth.getVoices(), fallbackLang, item.voiceURI);
+      if (blocked) return resolve();
       const u = new SpeechSynthesisUtterance(item.text);
       u.voice = voice;
       u.lang = voice?.lang ?? fallbackLang;

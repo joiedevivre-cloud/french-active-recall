@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 // 6-stage mastery of one key expression (spec §6). Reciting the textbook
 // sentence (③④) is tracked apart from using the expression in other contexts
 // (⑤ AI-checked, ⑥ recorded from role-plays without hints).
@@ -77,7 +78,7 @@ export function StagePanel({ e, examples, allKo, tts }: { e: KeyExpressionRow; e
       )}
       {stage === 'meaning' && (
         <div className="flex flex-col gap-1">
-          <p className="text-sm font-semibold">{e.expression_fr}</p>
+          <p className="text-sm font-semibold"><ClickableSentence text={e.expression_fr} tts={tts} allowLookup={false} /></p>
           <p className="text-xs text-slate-500">한국어로 뜻을 소리 내어 설명한 뒤 확인하세요 (자가 확인).</p>
           <details className="text-sm">
             <summary className="cursor-pointer text-xs text-indigo-600">뜻 확인</summary>

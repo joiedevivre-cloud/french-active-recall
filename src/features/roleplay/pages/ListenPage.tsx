@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRoleplay } from '../RoleplayContext';
 import { NeedDialogue } from '../RoleplayLayout';
 import { updateTurn, useDialogueBundle, useInvalidate } from '../data';
 import { useTts, type Tts } from '../components/useTts';
-import { Btn, Card, ErrorNote, Select, SourceBadge, Spinner, Toggle, TtsControls, VoicePicker, roleLabelOf, speakerColor } from '../components/ui';
+import { Btn, Card, ErrorNote, Select, Spinner, Toggle, TtsControls, VoicePicker, roleLabelOf, speakerColor } from '../components/ui';
 import { buildUpLadder } from '../core/textMatch';
 import { blankExpression } from '../core/quiz';
 import { describeRoleplayError, roleplayApi } from '../client';
@@ -11,6 +11,8 @@ import { turnText, type PronunciationNote } from '../types';
 import { useAudioRecorder } from '@/features/practice/useAudioRecorder';
 import { RecordingPlayer } from '@/features/practice/RecordingPlayer';
 import { SpeakingDrill } from '../components/SpeakingDrill';
+import { ForvoButton } from '@/components/ForvoButton';
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 
 export default function ListenPage() {
   const { dialogueId } = useRoleplay();
@@ -92,7 +94,7 @@ function ScriptPlayer({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
           선택 초기화
         </button>
       </div>
-      <p className="text-[11px] text-slate-400">반복을 “무제한”으로 두면 정지를 누를 때까지 선택 문장을 순서대로 반복해요. 다른 문장을 누르면 이전 재생은 멈춰요.</p>
+      <p className="text-[11px] text-slate-400">반복을 “무제한”으로 두면 정지를 누를 때까지 선택 문장을 순서대로 반복해요. 다른 문장을 누르면 이전 재생은 멈춰요. 문장 속 단어를 누르면 그 단어만 들리고, 아래에 반복·속도·Forvo·뜻 메뉴가 열려요.</p>
       <ol className="flex flex-col gap-1">
         {turns.map((t) => (
           <li
@@ -100,13 +102,18 @@ function ScriptPlayer({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
             className={`flex items-start gap-2 rounded-xl border-l-4 p-2 text-sm ${speakerColor(dialogue.roles, t.speaker_key)} ${tts.current?.key === t.id ? 'ring-2 ring-indigo-400' : ''}`}
           >
             <input type="checkbox" checked={selected.has(t.id)} onChange={() => toggle(t.id)} aria-label="선택" className="mt-1" />
-            <button type="button" className="flex-1 text-left" onClick={() => turnText(t) && void tts.play([item(t)], { rounds: 1 })}>
-              <span className="text-[11px] font-semibold text-slate-500">
-                {t.sequence}. {roleLabelOf(dialogue.roles, t.speaker_key)}
-              </span>
-              {showFr ? <span className="block">{turnText(t) || '[판독 불가]'}</span> : <span className="block text-slate-300">• • •</span>}
+            {/* tapping the line plays it; tapping a word plays just that word (ClickableSentence) */}
+            <div className="flex-1 cursor-pointer text-left" onClick={() => turnText(t) && void tts.play([item(t)], { rounds: 1 })}>
+              <button type="button" className="text-[11px] font-semibold text-slate-500" aria-label={`${t.sequence}번 문장 듣기`}>
+                ▶ {t.sequence}. {roleLabelOf(dialogue.roles, t.speaker_key)}
+              </button>
+              {showFr ? (
+                <span className="block">{turnText(t) ? <ClickableSentence text={turnText(t)} tts={tts} role={t.speaker_key} selKey={`script:${t.id}`} /> : '[판독 불가]'}</span>
+              ) : (
+                <span className="block text-slate-300">• • •</span>
+              )}
               {showKo && t.translation_ko && <span className="block text-xs text-slate-500">{t.translation_ko}</span>}
-            </button>
+            </div>
             <label className="flex items-center gap-1 text-[11px]">
               <input
                 type="checkbox"
@@ -138,7 +145,8 @@ function Pronunciation({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
   const [word, setWord] = useState('');
   const [showHangul, setShowHangul] = useState<Set<string>>(new Set());
   const notes: PronunciationNote[] = dialogue.pronunciation ?? [];
-  const missing = notes.filter((n) => !n.ipa).map((n) => n.word);
+  // not generated yet (ipa is still filled by older generations, just no longer shown)
+  const missing = notes.filter((n) => !n.ipa && !n.features_ko && !n.hangul).map((n) => n.word);
   const lines = turns.map(turnText).filter(Boolean);
 
   async function generate(words: string[]) {
@@ -153,7 +161,7 @@ function Pronunciation({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
   return (
     <div className="flex flex-col gap-2">
       <Card className="flex flex-col gap-2">
-        <p className="text-xs text-slate-500">발음 기호·음절·특징은 AI가 만든 참고 정보예요. 실제 소리는 기기 TTS로 들려줘요. 한글 발음 표기는 기본으로 숨겨져 있어요.</p>
+        <p className="text-xs text-slate-500">🔊 단어는 기기 TTS로 들려줘요. 원어민 실제 발음은 각 카드의 “Forvo 원어민 발음”으로 새 탭에서 확인하세요. 발음 특징 설명은 AI가 만든 참고 정보이고, 한글 발음 표기는 기본으로 숨겨져 있어요.</p>
         <div className="flex gap-2">
           <input value={word} onChange={(e) => setWord(e.target.value)} placeholder="단어 추가 (astigmatisme…)" className="flex-1 rounded-lg border px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-950" />
           <Btn variant="primary" className="text-xs" disabled={busy || !word.trim()} onClick={() => void generate([word.trim()]).then(() => setWord(''))}>
@@ -162,7 +170,7 @@ function Pronunciation({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
         </div>
         {missing.length > 0 && (
           <Btn variant="soft" className="text-xs" disabled={busy} onClick={() => void generate(missing)}>
-            🤖 발음 정보 생성 ({missing.join(', ')})
+            🤖 발음 특징 생성 ({missing.join(', ')})
           </Btn>
         )}
         {busy && <Spinner label="생성 중" />}
@@ -174,14 +182,12 @@ function Pronunciation({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
         const ladder = sentence ? buildUpLadder(sentence, n.word, expr) : [n.word];
         return (
           <Card key={n.word} className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="text-lg font-bold" onClick={() => void tts.say(n.word)}>
                 🔊 {n.word}
               </button>
-              {n.ipa && <span className="font-mono text-sm text-slate-600">/{n.ipa.replace(/^\/|\/$/g, '')}/</span>}
-              {n.ipa && <SourceBadge source="ai" />}
+              <ForvoButton word={n.word} />
             </div>
-            {n.syllables && <p className="text-sm">음절: {n.syllables}</p>}
             {n.features_ko && <p className="text-xs text-slate-600">{n.features_ko}</p>}
             {n.liaison_ko && <p className="text-xs text-slate-600">liaison · enchaînement: {n.liaison_ko}</p>}
             {n.hangul && (
@@ -192,9 +198,14 @@ function Pronunciation({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
             <div className="mt-1 flex flex-col gap-1">
               <span className="text-[11px] font-semibold text-slate-500">짧은 표현 → 전체 문장으로 늘려 듣기</span>
               {ladder.map((step) => (
-                <button key={step} type="button" onClick={() => void tts.say(step)} className="rounded-lg bg-slate-50 px-2 py-1 text-left text-sm dark:bg-slate-800">
-                  🔊 {step}
-                </button>
+                <div key={step} className="flex items-start gap-1 rounded-lg bg-slate-50 px-2 py-1 text-left text-sm dark:bg-slate-800">
+                  <button type="button" onClick={() => void tts.say(step)} aria-label={`${step} 듣기`}>
+                    🔊
+                  </button>
+                  <span className="flex-1">
+                    <ClickableSentence text={step} tts={tts} selKey={`ladder:${n.word}:${step}`} />
+                  </span>
+                </div>
               ))}
               {ladder.length > 1 && (
                 <Btn variant="soft" className="self-start text-xs" onClick={() => void tts.play(ladder.map((s) => ({ key: s, text: s })), { rounds: 1 })}>
@@ -213,8 +224,24 @@ function Pronunciation({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
 /** AI reads -> learner repeats -> AI reads -> learner repeats -> full sentence. No pronunciation score. */
 function Shadowing({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
   const lines = useMemo(() => bundle.turns.filter((t) => turnText(t)), [bundle.turns]);
-  const [turnId, setTurnId] = useState(lines[0]?.id ?? '');
-  const [step, setStep] = useState(0);
+  // kept for the tab session: coming back from Forvo (or a reload) resumes the same line and step
+  const posKey = `shadowing:${bundle.dialogue.id}`;
+  const saved = useMemo(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(posKey) ?? 'null') as { turnId: string; step: number } | null;
+    } catch {
+      return null;
+    }
+  }, [posKey]);
+  const [turnId, setTurnId] = useState(saved && lines.some((l) => l.id === saved.turnId) ? saved.turnId : lines[0]?.id ?? '');
+  const [step, setStep] = useState(saved?.step ?? 0);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(posKey, JSON.stringify({ turnId, step }));
+    } catch {
+      /* ignore */
+    }
+  }, [posKey, turnId, step]);
   const rec = useAudioRecorder({ maxMs: 30_000 });
   const turn = lines.find((t) => t.id === turnId);
   const full = turn ? turnText(turn) : '';
@@ -245,8 +272,23 @@ function Shadowing({ bundle, tts }: { bundle: Bundle; tts: Tts }) {
           </option>
         ))}
       </select>
+      {full && (
+        <div className="flex flex-col gap-1 rounded-xl border border-slate-200 p-2 text-sm dark:border-slate-700">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500">전체 문장 — 녹음 전에 단어·구문을 눌러 먼저 연습해 보세요</span>
+            <Btn variant="soft" className="ml-auto text-xs" onClick={() => void tts.say(full, turn?.speaker_key)}>
+              🔊 전체 문장 듣기
+            </Btn>
+          </div>
+          <span>
+            <ClickableSentence text={full} tts={tts} role={turn?.speaker_key} selKey={`shadow-full:${turnId}`} />
+          </span>
+        </div>
+      )}
       <p className="text-xs font-semibold text-indigo-600">{cur.label}</p>
-      <p className="rounded-xl bg-slate-50 p-3 text-base dark:bg-slate-800">{cur.text}</p>
+      <p className="rounded-xl bg-slate-50 p-3 text-base dark:bg-slate-800">
+        <ClickableSentence text={cur.text} tts={tts} role={turn?.speaker_key} selKey={`shadow-step:${turnId}:${step}`} />
+      </p>
       {cur.who === 'ai' ? (
         <Btn variant="primary" onClick={() => void tts.say(cur.text, turn?.speaker_key).then(() => setStep((s) => Math.min(STEPS.length - 1, s + 1)))}>
           🔊 듣기

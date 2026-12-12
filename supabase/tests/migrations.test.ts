@@ -88,6 +88,9 @@ describe('migrations on Postgres (PGlite)', () => {
       [A, B]
     );
     await db.query(`insert into public.ai_rate_limits (user_id) values ($1), ($2) on conflict do nothing`, [A, B]);
+    // usage already recorded before the word-lookup migration (0025)
+    await db.query(`insert into public.ai_daily_usage (user_id, usage_date, conversation_turns_count, estimated_cost_usd) values ($1, current_date, 7, 0.01)`, [A]);
+    await db.query(`insert into public.ai_usage_log (user_id, feature, model, status) values ($1, 'conversation', 'gpt-4o-mini', 'completed')`, [A]);
 
     for (const f of files.slice(firstRoleplay)) await runMigration(f);
   }, 120_000);
@@ -229,5 +232,59 @@ describe('migrations on Postgres (PGlite)', () => {
     expect(e).toEqual({ occurrence_count: 1, asr_suspect: false });
     expect(await fails(`insert into public.study_progress (user_id, item_kind, item_key) values ($1, 'grammar', 'art-01'), ($1, 'drill', 'x')`, [A])).toBeNull();
     expect(await fails(`insert into public.study_progress (user_id, item_kind, item_key) values ($1, 'bogus', 'x')`, [A])).toMatch(/item_kind_check/);
+  });
+
+  describe('0025 word lookup: own daily cap, per-context cache, rollback', () => {
+    it('keeps earlier usage and adds the new columns with defaults', async () => {
+      const [u] = await q<{ conversation_turns_count: number; word_lookups_count: number }>(`select conversation_turns_count, word_lookups_count from public.ai_daily_usage where user_id = $1`, [A]);
+      expect(u).toEqual({ conversation_turns_count: 7, word_lookups_count: 0 });
+      const limits = await q<{ daily_word_lookups: number; daily_roleplay_calls: number }>(`select daily_word_lookups, daily_roleplay_calls from public.ai_rate_limits order by user_id`);
+      expect(limits).toEqual([
+        { daily_word_lookups: 300, daily_roleplay_calls: 150 },
+        { daily_word_lookups: 300, daily_roleplay_calls: 150 },
+      ]);
+    });
+
+    it('a word lookup counts on its own counter, never on the role-play calls', async () => {
+      await q(`select public.increment_word_lookup($1, 0.0002)`, [A]);
+      await q(`select public.increment_word_lookup($1, 0.0002)`, [A]);
+      const [u] = await q<{ conversation_turns_count: number; word_lookups_count: number; estimated_cost_usd: string }>(
+        `select conversation_turns_count, word_lookups_count, estimated_cost_usd from public.ai_daily_usage where user_id = $1`,
+        [A]
+      );
+      expect(u.conversation_turns_count).toBe(7);
+      expect(u.word_lookups_count).toBe(2);
+      expect(Number(u.estimated_cost_usd)).toBeCloseTo(0.0104, 6); // the money budget stays shared
+    });
+
+    it('learners cannot call the booking function themselves', async () => {
+      expect(await as(A, () => fails(`select public.increment_word_lookup($1, 0)`, [A]))).toMatch(/permission denied/);
+    });
+
+    it('ai_usage_log accepts word_lookup and every older feature', async () => {
+      for (const f of ['expression_analysis', 'conversation', 'stt', 'tts', 'ocr', 'lemma_analysis', 'writing_practice', 'prompt_admin', 'word_lookup']) {
+        expect(await fails(`insert into public.ai_usage_log (user_id, feature, model, status) values ($1, $2, 'm', 'completed')`, [A, f]), f).toBeNull();
+      }
+      expect(await fails(`insert into public.ai_usage_log (user_id, feature, model, status) values ($1, 'nope', 'm', 'completed')`, [A])).toMatch(/feature_check/);
+    });
+
+    it('the cache is per user and per sentence; learners can read only their own rows and cannot write', async () => {
+      await q(`insert into public.word_lookup_cache (user_id, cache_key, word, sentence, result) values ($1, 'k|vois|je vois flou', 'vois', 'Je vois flou', '{"lemma":"voir"}'), ($1, 'k|vois|tu vois ?', 'vois', 'Tu vois ?', '{"lemma":"voir"}')`, [A]);
+      expect(await as(A, () => q(`select cache_key from public.word_lookup_cache`))).toHaveLength(2);
+      expect(await as(B, () => q(`select cache_key from public.word_lookup_cache`))).toHaveLength(0);
+      expect(await as(A, () => fails(`insert into public.word_lookup_cache (user_id, cache_key, word, sentence, result) values ($1, 'x', 'x', 'x', '{}')`, [A]))).not.toBeNull();
+    });
+
+    it('rollback_0025.sql removes only what 0025 added, and 0025 can be applied again', async () => {
+      await db.exec(readFileSync(join(__dirname, '..', '..', 'docs', 'deploy', '2026-12-word-select', 'rollback_0025.sql'), 'utf8'));
+      const cols = await q(`select column_name from information_schema.columns where table_name = 'ai_daily_usage' and column_name = 'word_lookups_count'`);
+      expect(cols).toHaveLength(0);
+      expect(await q(`select to_regclass('public.word_lookup_cache') as t`)).toEqual([{ t: null }]);
+      const [u] = await q<{ conversation_turns_count: number }>(`select conversation_turns_count from public.ai_daily_usage where user_id = $1`, [A]);
+      expect(u.conversation_turns_count).toBe(7);
+      expect((await q(`select feature from public.ai_usage_log where feature = 'word_lookup'`)).length).toBe(0);
+      await runMigration('0025_word_lookup.sql');
+      expect(await q(`select to_regclass('public.word_lookup_cache')::text as t`)).toEqual([{ t: 'word_lookup_cache' }]);
+    });
   });
 });

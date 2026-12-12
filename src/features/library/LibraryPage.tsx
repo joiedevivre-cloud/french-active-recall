@@ -7,6 +7,7 @@ import { allPendingExpressions, type PendingExpression } from '@/lib/db';
 import { analyzeChunk, analyzeSentencesInChunks, type BatchItemResult } from '@/features/ai-batch/aiBatchClient';
 import { applyAnalysisResult, markAnalyzing } from '@/features/ai-batch/applyAnalysisResult';
 import { effectiveAnalysisState } from '@/features/ai-batch/staleAnalysis';
+import { ForvoButton } from '@/components/ForvoButton';
 
 type QuickFilter = 'all' | 'today' | 'week' | 'favorite';
 
@@ -336,6 +337,7 @@ export default function LibraryPage() {
                   className="flex-1 cursor-pointer text-left"
                 >
                   <p className="text-base font-medium">{expr.expression_fr}</p>
+                  <ForvoButton word={expr.expression_fr} className="mt-1" />
                   {editingId === expr.id ? (
                     <div className="mt-1 flex gap-2" onClick={(e) => e.stopPropagation()}>
                       <input

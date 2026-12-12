@@ -1,3 +1,5 @@
+import { speakFrench } from '@/lib/speech';
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,6 +21,7 @@ import { analyzeLemmaBatch } from '@/features/vocabulary/lemmaClient';
 import { ExpressionPracticeSection } from '@/features/practice/ExpressionPracticeSection';
 import { FollowupHistory, StudyMetaCard, type StudyMetaView } from '@/features/review/followup/FollowupHistory';
 import { YouglishSearch } from '@/components/YouglishSearch';
+import { ForvoButton } from '@/components/ForvoButton';
 import { ManualDetailedAnalysisPanel } from '@/features/ai-batch/ManualDetailedAnalysisPanel';
 import { youglishCandidates } from '@/lib/youglish';
 import {
@@ -72,15 +75,7 @@ interface ExpressionDetailRow {
 }
 
 function speak(text: string) {
-  if (typeof window === 'undefined' || !window.speechSynthesis) return;
-  const utterance = new SpeechSynthesisUtterance(text);
-  const voices = window.speechSynthesis.getVoices();
-  const frCa = voices.find((v) => v.lang === 'fr-CA');
-  const frAny = voices.find((v) => v.lang.startsWith('fr'));
-  utterance.voice = frCa ?? frAny ?? null;
-  utterance.lang = (frCa ?? frAny)?.lang ?? 'fr-FR';
-  window.speechSynthesis.cancel();
-  window.speechSynthesis.speak(utterance);
+  speakFrench(text);
 }
 
 export default function ExpressionDetailPage() {
@@ -181,7 +176,9 @@ export default function ExpressionDetailPage() {
       {/* A. 기본 정보 */}
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="text-xl font-semibold">{expr.expression_fr}</p>
+          <p className="text-xl font-semibold">
+            <ClickableSentence text={expr.expression_fr} selKey={`expr:${expr.id}`} />
+          </p>
           <p className="mt-1 text-base text-slate-500">{expr.meaning_ko ?? '뜻 없음'}</p>
         </div>
         <button onClick={() => toggleFavorite.mutate()} className="text-2xl">
@@ -193,6 +190,7 @@ export default function ExpressionDetailPage() {
         <button onClick={() => speak(expr.expression_fr)} className="rounded-full border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700">
           🔊 발음 듣기
         </button>
+        <ForvoButton word={expr.expression_fr} className="py-1.5 text-sm" />
         {expr.cefr_level && (
           <span className="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-500 dark:bg-slate-800">
             CEFR {expr.cefr_level} (AI 추정치)
@@ -239,7 +237,7 @@ export default function ExpressionDetailPage() {
                 {runLemmaAnalysis.isPending ? '재생성 중...' : '다시 생성'}
               </button>
             </div>
-            {lemmaAnalysis.pronunciation_ipa && <p className="text-sm text-slate-500">{lemmaAnalysis.pronunciation_ipa}</p>}
+            {lemmaAnalysis.lemmas?.lemma && <ForvoButton word={lemmaAnalysis.lemmas.lemma} className="self-start" />}
             {lemmaAnalysis.pronunciation_note && <p className="text-xs text-slate-400">{lemmaAnalysis.pronunciation_note}</p>}
             {lemmaAnalysis.grammar_points.length > 0 && (
               <details className="mt-1">
@@ -249,7 +247,7 @@ export default function ExpressionDetailPage() {
                     <li key={i} className="text-sm">
                       <p className="font-medium">{gp.form}</p>
                       <p className="text-slate-500">{gp.meaning}</p>
-                      <p className="italic text-slate-400">{gp.example}</p>
+                      <p className="italic text-slate-400"><ClickableSentence text={gp.example} /></p>
                     </li>
                   ))}
                 </ul>
@@ -285,7 +283,7 @@ export default function ExpressionDetailPage() {
             <section className="rounded-2xl border border-red-200 p-4 dark:border-red-900">
               <h2 className="mb-1 text-sm font-bold text-red-600 dark:text-red-400">이 문장의 오류</h2>
               <p className="text-sm">
-                올바른 형태: <span className="font-medium">{expr.corrected_fr}</span>
+                올바른 형태: <span className="font-medium"><ClickableSentence text={expr.corrected_fr} /></span>
               </p>
             </section>
           )}
@@ -447,9 +445,10 @@ export default function ExpressionDetailPage() {
                         {ex.cefr_level && <span className="ml-1 text-slate-400">· {ex.cefr_level}</span>}
                       </p>
                     )}
-                    <button onClick={() => speak(ex.fr)} className="text-left font-medium">
-                      🔊 {ex.fr}
-                    </button>
+                    <span className="font-medium block">
+                      <button onClick={() => speak(ex.fr)} aria-label="듣기">🔊</button>{' '}
+                      <ClickableSentence text={ex.fr} />
+                    </span>
                     <p className="text-slate-500">{ex.ko}</p>
                     <YouglishSearch queries={exampleQueries(analysis.core_pattern?.pattern ?? analysis.grammar_points[0]?.pattern, ex.fr)} />
                   </li>
@@ -476,9 +475,10 @@ export default function ExpressionDetailPage() {
                     <p className="text-slate-500">{u.meaning_ko}</p>
                     {u.nuance_ko && <p className="text-xs text-slate-500">{u.nuance_ko}</p>}
                     {u.example_fr && (
-                      <button onClick={() => speak(u.example_fr)} className="mt-0.5 text-left italic">
-                        🔊 {u.example_fr}
-                      </button>
+                      <span className="mt-0.5  italic block">
+                        <button onClick={() => speak(u.example_fr)} aria-label="듣기">🔊</button>{' '}
+                        <ClickableSentence text={u.example_fr} />
+                      </span>
                     )}
                     {u.example_ko && <p className="text-xs text-slate-400">{u.example_ko}</p>}
                     <YouglishSearch queries={youglishCandidates(u.construction || u.expression, { forms: [u.expression], sentences: [u.example_fr] })} />
@@ -578,7 +578,7 @@ function GrammarPointCard({ gp, sentences, onPractice }: { gp: GrammarPoint; sen
           {gp.nuance_ko}
         </p>
       )}
-      {gp.example && <p className="text-sm italic text-green-700 dark:text-green-400">✓ {gp.example}</p>}
+      {gp.example && <p className="text-sm italic text-green-700 dark:text-green-400">✓ <ClickableSentence text={gp.example} /></p>}
       {gp.incorrect_example && (
         <p className="text-sm">
           <span className="italic text-red-500 line-through decoration-1">✗ {gp.incorrect_example.fr}</span>
@@ -595,9 +595,10 @@ function GrammarPointCard({ gp, sentences, onPractice }: { gp: GrammarPoint; sen
             <span className="text-slate-500">{gp.pronoun_transformation.replaced_text}</span> →{' '}
             <span className="font-medium">{gp.pronoun_transformation.pronoun}</span>
           </p>
-          <button onClick={() => speak(gp.pronoun_transformation!.transformed_sentence)} className="mt-0.5 text-left italic">
-            🔊 {gp.pronoun_transformation.transformed_sentence}
-          </button>
+          <span className="mt-0.5  italic block">
+            <button onClick={() => speak(gp.pronoun_transformation!.transformed_sentence)} aria-label="듣기">🔊</button>{' '}
+            <ClickableSentence text={gp.pronoun_transformation!.transformed_sentence} />
+          </span>
           {gp.pronoun_transformation.rule_ko && <p className="text-xs text-slate-500">{gp.pronoun_transformation.rule_ko}</p>}
         </div>
       )}
@@ -623,9 +624,10 @@ function GrammarPointCard({ gp, sentences, onPractice }: { gp: GrammarPoint; sen
                     {alt.meaning_ko}
                     {altComplementFr && <span className="text-xs text-slate-400"> · 뒤에: {altComplementFr}</span>}
                   </p>
-                  <button onClick={() => speak(alt.rewritten_sentence)} className="mt-0.5 text-left italic">
-                    🔊 {alt.rewritten_sentence}
-                  </button>
+                  <span className="mt-0.5  italic block">
+                    <button onClick={() => speak(alt.rewritten_sentence)} aria-label="듣기">🔊</button>{' '}
+                    <ClickableSentence text={alt.rewritten_sentence} />
+                  </span>
                   <p className="text-xs text-slate-500">{alt.nuance_ko}</p>
                   <YouglishSearch queries={youglishCandidates(alt.construction || alt.expression, { forms: [alt.expression], sentences: [alt.rewritten_sentence] })} />
                 </li>

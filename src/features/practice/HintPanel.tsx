@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import { HINT_STAGE_COUNT, HINT_STAGE_LABEL, type HintStages } from './practiceCore';
 
@@ -89,7 +90,7 @@ export function HintPanel({
                     <button type="button" onClick={() => onSpeak(stages.example!.fr)} aria-label="예시 문장 듣기" className="shrink-0 not-italic">
                       🔊
                     </button>
-                    <span>{stages.example.fr}</span>
+                    <span><ClickableSentence text={stages.example.fr} /></span>
                   </p>
                   {stages.example.ko && <p className="mt-0.5 pl-7 text-xs text-slate-500">{stages.example.ko}</p>}
                 </>

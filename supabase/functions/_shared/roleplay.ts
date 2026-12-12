@@ -138,8 +138,27 @@ export function verbatimCheck(sourceText: string, turns: AnalyzedTurnLike[]): bo
 // ---------------------------------------------------------------------------
 // examples: application sentences for one key expression (always AI)
 // ---------------------------------------------------------------------------
+/** CEFR levels an example may be rated at (each sentence on its own). */
+export const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
+
 export const EXAMPLES_SCHEMA = obj({
-  examples: arr(obj({ text_fr: S(), text_ko: S(), is_quebec: { type: 'boolean' }, topic: S() })),
+  examples: arr(
+    obj({
+      text_fr: S(),
+      text_ko: S('faithful, natural Korean translation of THIS sentence'),
+      structure_fr: S('the grammatical frame of this sentence in French grammar terms only'),
+      cefr_level: { type: 'string', enum: [...CEFR_LEVELS] },
+      is_quebec: { type: 'boolean' },
+      topic: S(),
+      self_check: obj({
+        grammar_ok: { type: 'boolean' },
+        expression_used_correctly: { type: 'boolean' },
+        natural_ok: { type: 'boolean' },
+        translation_ok: { type: 'boolean' },
+        structure_unique: { type: 'boolean' },
+      }),
+    })
+  ),
   contrast: {
     anyOf: [
       { type: 'null' },
@@ -159,18 +178,100 @@ export function buildExamplesPrompt(input: {
   withContrast: boolean;
 }): string {
   return [
-    `Generate ${input.count} NEW French example sentences that reuse the SAME grammatical structure as the key expression, for a Korean-speaking learner in Québec. Target level: ${input.level}.`,
-    `Key expression: "${input.expressionFr}"${input.structure ? ` (structure: ${input.structure})` : ''}.`,
-    input.sourceSentence ? `It came from this textbook sentence (do NOT repeat it): "${input.sourceSentence}".` : '',
+    `Generate ${input.count} NEW French example sentences that use the key expression, for a Korean-speaking learner living in Québec. Target level: ${input.level}.`,
+    `Key expression: "${input.expressionFr}"${input.structure ? ` (pattern: ${input.structure})` : ''}.`,
+    input.sourceSentence ? `It came from this textbook sentence (do NOT repeat it or paraphrase it closely): "${input.sourceSentence}".` : '',
     input.topics.length ? `Situations to use: ${input.topics.join(', ')}.` : 'Vary everyday situations (hôpital, école, travail, banque, logement, magasin, famille, santé, voyage).',
-    'Natural, frequent everyday French; avoid rare words. Every example gets a Korean translation. is_quebec=true only for a genuinely Québécois colloquial usage (say so in text_ko). Vary subjects (je, il, mon fils, nous...).',
-    input.avoid.length ? `Do not duplicate any of these existing examples: ${input.avoid.slice(0, 40).map((a) => `"${a}"`).join('; ')}.` : '',
+    '',
+    'RULES',
+    '1. Naturalness: each sentence is something a native speaker would really say in that situation, with correct collocations and register; no calques from Korean or English, no textbook-stiff or invented-sounding sentences, no rare words.',
+    '2. Varied grammar: every example puts the key expression in a DIFFERENT grammatical frame. Vary among: tense and mood (présent, passé composé, imparfait, futur simple, futur proche, conditionnel présent, subjonctif présent when a trigger requires it, impératif); sentence type (affirmative, négative, interrogative with inversion or est-ce que); clause structure (proposition principale, subordonnée introduite par quand / parce que / si / pour que, proposition relative); pronominalisation (pronom COD / COI, en, y); infinitive constructions (verbe + infinitif, pour + infinitif). Changing only the subject, a noun or an adjective is NOT a new structure: never output two sentences with the same frame.',
+    '3. structure_fr names the frame in French grammar terminology only, e.g. "passé composé + négation ne… jamais", "subordonnée de condition (si + imparfait) + conditionnel présent", "impératif négatif + pronom COD". Every structure_fr must be different from the others.',
+    '4. Korean translation (text_ko): faithful to tense, negation, modality, who does what and nuance; natural Korean; nothing added or left out. Translate the sentence only -- no grammar commentary inside text_ko.',
+    '5. cefr_level: rate EACH sentence on its own vocabulary and grammar (A1–C2). Do not copy the target level onto every sentence; aim at the target level, one level above or below is acceptable when the frame needs it.',
+    '6. Grammar terms anywhere in the output (structure_fr, difference_ko, topic) are French only: subjonctif, conditionnel, passé composé, COD, proposition relative… Never use Korean grammar terms (접속법, 조건법, 복합과거, 직접목적어, 관계절…) and never pair a French term with a Korean one.',
+    '7. is_quebec=true only for a genuinely Québécois colloquial usage (mention it in text_ko as "(퀘벡 구어)").',
+    input.avoid.length ? `8. Do not duplicate or closely paraphrase any of these existing examples: ${input.avoid.slice(0, 40).map((a) => `"${a}"`).join('; ')}.` : '',
+    '',
+    'SELF-CHECK BEFORE OUTPUT: for each sentence verify (a) grammar incl. agreement, elision and mood after the trigger, (b) the key expression is present and used with its correct construction, (c) a native speaker would say it, (d) text_ko is faithful, (e) its structure_fr differs from every other sentence. Rewrite any sentence that fails, then fill self_check truthfully; a sentence you could not fix must have the failing flag set to false.',
     input.withContrast
-      ? 'contrast: if this expression is easily confused with a similar one (e.g. avoir l\'impression de + inf. vs avoir l\'impression que + indicatif; pendant / depuis / il y a), give a comparison card with 3–5 minimal-pair sentences and the difference in Korean. Otherwise null.'
+      ? "contrast: if this expression is easily confused with a similar one (e.g. avoir l'impression de + infinitif vs avoir l'impression que + indicatif; pendant / depuis / il y a), give a comparison card with 3–5 minimal-pair sentences and the difference in Korean (grammar terms in French only). Otherwise null."
       : 'contrast: null.',
   ]
-    .filter(Boolean)
-    .join('\n');
+    .filter((l) => l !== null && l !== undefined)
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
+}
+
+export interface CheckedExample {
+  text_fr: string;
+  text_ko: string;
+  structure_fr: string;
+  cefr_level: string;
+  is_quebec: boolean;
+  topic: string;
+}
+
+/**
+ * Keeps only examples that passed the model's own check, are new, and whose
+ * grammatical frame isn't already used by another kept example (a sentence
+ * that only swaps the subject or a noun has the same frame).
+ */
+export function filterExamples(raw: unknown, opts: { avoid: string[]; level: string }): CheckedExample[] {
+  // deno-lint-ignore no-explicit-any
+  const list = Array.isArray(raw) ? (raw as any[]) : [];
+  const norm = (x: string) => x.normalize('NFC').replace(/[’ʼ]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+  const seenText = new Set(opts.avoid.map(norm));
+  const seenFrame = new Set<string>();
+  const out: CheckedExample[] = [];
+  for (const e of list) {
+    const text = typeof e?.text_fr === 'string' ? e.text_fr.trim() : '';
+    if (!text || seenText.has(norm(text))) continue;
+    const c = e.self_check ?? {};
+    if (c.grammar_ok === false || c.expression_used_correctly === false || c.natural_ok === false || c.translation_ok === false || c.structure_unique === false) continue;
+    const frame = typeof e.structure_fr === 'string' ? norm(e.structure_fr) : '';
+    if (frame && seenFrame.has(frame)) continue;
+    // the same sentence with only one or two words swapped is the same frame too
+    if (out.some((k) => sameSkeleton(k.text_fr, text))) continue;
+    seenText.add(norm(text));
+    if (frame) seenFrame.add(frame);
+    out.push({
+      text_fr: text,
+      text_ko: typeof e.text_ko === 'string' ? e.text_ko.trim() : '',
+      structure_fr: typeof e.structure_fr === 'string' ? e.structure_fr.trim().slice(0, 160) : '',
+      cefr_level: (CEFR_LEVELS as readonly string[]).includes(e.cefr_level) ? e.cefr_level : opts.level,
+      is_quebec: e.is_quebec === true,
+      topic: typeof e.topic === 'string' ? e.topic.trim().slice(0, 60) : '',
+    });
+  }
+  return out;
+}
+
+const SUBJECTS = new Set(['je', 'j', 'tu', 'il', 'elle', 'on', 'nous', 'vous', 'ils', 'elles', 'me', 'm', 'te', 't', 'se', 's']);
+const POSSESSIVES = new Set(['mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'son', 'sa', 'ses', 'notre', 'nos', 'votre', 'vos', 'leur', 'leurs']);
+const AUX_FORMS = new Set(['ai', 'as', 'a', 'avons', 'avez', 'ont', 'suis', 'es', 'est', 'sommes', 'êtes', 'sont']);
+
+/**
+ * True when two sentences have the same frame and differ only by who / whose
+ * (subject pronoun, possessive, the matching avoir/être form) and a word or
+ * so: "J'ai tendance à oublier mes clés." ~ "Tu as tendance à oublier tes clés."
+ */
+export function sameSkeleton(a: string, b: string): boolean {
+  const w = (x: string) =>
+    x
+      .toLowerCase()
+      .replace(/[’']/g, ' ')
+      .replace(/[.,;:!?…«»"]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t) => (SUBJECTS.has(t) ? 'S' : POSSESSIVES.has(t) ? 'P' : AUX_FORMS.has(t) ? 'AUX' : t));
+  const x = w(a);
+  const y = w(b);
+  if (Math.min(x.length, y.length) < 4 || Math.abs(x.length - y.length) > 1) return false;
+  // longest common subsequence of words
+  const dp = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) dp[i][j] = x[i - 1] === y[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+  return dp[x.length][y.length] / Math.max(x.length, y.length) >= 0.8;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,6 +289,7 @@ export function buildVariantsPrompt(input: { questionFr: string | null; lineFr: 
     input.questionFr ? `Context (the other person asked): "${input.questionFr}"` : '',
     `Textbook line: "${input.lineFr}"`,
     `Give ${input.count} alternatives. For each: Korean meaning, the grammar structure, when to use it (usage_ko), naturalness/register in conversation (register_ko, e.g. "구어체, 매우 자연스러움" / "격식"), CEFR level, and how its nuance differs from the textbook line (difference_ko).`,
+    'The "structure" field and any grammar term in usage_ko / register_ko / difference_ko are French grammar terminology only (subjonctif, conditionnel, COD, proposition relative...), never Korean grammar terms and never both.',
     'Rules: every alternative must be correct French. Do NOT claim one form is "more common" or "used more" unless that is well established; describe nuance instead. Several forms can be equally correct (e.g. "Mon père a de l\'astigmatisme" / "Mon père est astigmate" / "Mon père souffre d\'astigmatisme").',
     input.avoid.length ? `Avoid repeating: ${input.avoid.slice(0, 30).map((a) => `"${a}"`).join('; ')}.` : '',
   ]
@@ -369,6 +471,62 @@ export const PRONUNCIATION_SCHEMA = obj({
 });
 export const PRONUNCIATION_SYSTEM_PROMPT =
   'For each French word or expression, give standard IPA, syllable split, the key pronunciation features a Korean speaker gets wrong (features_ko), liaison/enchaînement notes when relevant (liaison_ko, else null), an approximate Hangul reading (hangul), and example_fr = the given sentence from the dialogue that contains it (copy exactly) or null. Korean explanations.';
+
+// ---------------------------------------------------------------------------
+// word (a word / phrase the learner tapped in a sentence; nothing stored)
+// ---------------------------------------------------------------------------
+/** Grammar terms are shown in French only (no Korean grammar terms). */
+export const WORD_POS = ['verbe', 'nom', 'adjectif', 'adverbe', 'pronom', 'préposition', 'conjonction', 'article', 'déterminant', 'interjection', 'numéral', 'locution'] as const;
+export const WORD_PROMPT_VERSION = 'word-v2';
+export const WORD_SCHEMA = obj({
+  lemma: S('dictionary form: verb infinitive, noun singular, adjective masculine singular; for a phrase its dictionary form'),
+  part_of_speech: { type: 'string', enum: [...WORD_POS] },
+  gender: { type: ['string', 'null'], enum: ['m', 'f', null] },
+  meaning_ko: S('short general Korean meaning(s) of the lemma'),
+  context_meaning_ko: S('what it means in THIS sentence, in Korean'),
+  form_note_ko: { type: ['string', 'null'], description: 'note on the selected form, null when it is the base form; grammar terms in French only' },
+});
+export const WORD_SYSTEM_PROMPT = [
+  'A Korean-speaking French learner tapped a word or a short phrase inside a French sentence. Analyse it AS USED IN THAT SENTENCE (the same word can mean something else in another sentence).',
+  'Return: its dictionary form (lemma); part of speech from the French enum; gender for nouns (m/f, else null); a short general Korean meaning; the Korean meaning in this context; a short note on the form when it is inflected or elided, else null.',
+  'Grammar terminology must be French only, e.g. "présent de l\'indicatif, 1re personne du singulier", "participe passé", "élision de le". Never write Korean grammar terms (no 동사, 직설법, 현재형, 남성 명사...) and never give both. The note may otherwise be in Korean.',
+  'Do not give IPA, syllables or a Hangul reading. JSON only.',
+].join('\n');
+
+export interface WordInfo {
+  lemma: string;
+  part_of_speech: string;
+  gender: 'm' | 'f' | null;
+  meaning_ko: string;
+  context_meaning_ko: string;
+  form_note_ko: string | null;
+}
+
+/** Trims and bounds what the model returned. */
+export function sanitizeWordInfo(raw: unknown, selected: string): WordInfo {
+  // deno-lint-ignore no-explicit-any
+  const r = (raw ?? {}) as any;
+  const t = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const pos = t(r.part_of_speech, 20);
+  return {
+    lemma: t(r.lemma, 80) || selected,
+    part_of_speech: (WORD_POS as readonly string[]).includes(pos) ? pos : 'locution',
+    gender: r.gender === 'm' || r.gender === 'f' ? r.gender : null,
+    meaning_ko: t(r.meaning_ko, 200),
+    context_meaning_ko: t(r.context_meaning_ko, 300),
+    form_note_ko: t(r.form_note_ko, 200) || null,
+  };
+}
+
+/**
+ * Server cache key: same word in the same sentence -> same key; a different
+ * sentence -> a different key (separate analysis). Case, accents-encoding
+ * (NFC), curly apostrophes and spacing don't matter.
+ */
+export function wordCacheKey(word: string, sentence: string): string {
+  const norm = (x: string) => x.normalize('NFC').replace(/[’ʼ‘]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+  return `${WORD_PROMPT_VERSION}|${norm(word)}|${norm(sentence)}`;
+}
 
 // ---------------------------------------------------------------------------
 // vocab: thematic vocabulary for a new category (AI, stored separately)

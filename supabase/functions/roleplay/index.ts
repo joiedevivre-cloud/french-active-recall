@@ -3,7 +3,7 @@
 // One function, several actions of the same feature: analyze a textbook
 // dialogue (text / images / PDF), generate application examples and
 // variants, check a role-play answer, adapt a dialogue, evaluate a session,
-// pronunciation notes, thematic vocabulary.
+// pronunciation notes, thematic vocabulary, the meaning of a tapped word.
 //
 // Same security scaffold as writing-practice: server-side JWT verification,
 // global kill switch, 1 concurrent AI request per user, per-user daily cap
@@ -35,6 +35,8 @@ import {
   ROLEPLAY_MODEL_DEFAULT,
   VARIANTS_SCHEMA,
   VOCAB_SCHEMA,
+  WORD_SCHEMA,
+  WORD_SYSTEM_PROMPT,
   buildAdaptPrompt,
   buildAnalyzeSystemPrompt,
   buildExamplesPrompt,
@@ -42,6 +44,9 @@ import {
   buildVariantsPrompt,
   buildVocabPrompt,
   sanitizeEvaluation,
+  sanitizeWordInfo,
+  filterExamples,
+  wordCacheKey,
   verbatimCheck,
   type CorrectionMode,
 } from '../_shared/roleplay.ts';
@@ -94,6 +99,7 @@ Deno.serve(async (req) => {
     pronunciation: handlePronunciation,
     vocab: handleVocab,
     explain: handleExplain,
+    word: handleWord,
   };
   const h = handlers[String(body.action)];
   if (!h) return jsonResponse({ error: 'unknown_action' }, 400);
@@ -277,16 +283,25 @@ async function handleExamples(admin: Admin, userId: string, body: Record<string,
   return withAi(admin, userId, async (model) => {
     const out = await callOpenAI({
       model,
-      system: 'You write example sentences for French learners. Output JSON only.',
+      system: 'You write natural, grammatically varied example sentences for French learners and check them before answering. Grammar terms in French only. Output JSON only.',
       user: buildExamplesPrompt({ expressionFr: ke.expression_fr, structure: ke.structure, sourceSentence: ke.source_sentence_fr, level, topics, count, avoid, withContrast: body.withContrast === true }),
       schema: EXAMPLES_SCHEMA,
       name: 'roleplay_examples',
-      maxTokens: 2500,
+      maxTokens: 4000,
     });
-    const seen = new Set(avoid.map((a: string) => a.trim().toLowerCase()));
-    const rows = (out.result.examples as Json[])
-      .filter((e) => e.text_fr && !seen.has(String(e.text_fr).trim().toLowerCase()))
-      .map((e) => ({ user_id: userId, key_expression_id: keyId, kind: 'application', text_fr: e.text_fr, text_ko: e.text_ko, level, topic: e.topic || null, is_quebec: !!e.is_quebec, source_type: 'ai' }));
+    // self-check failures, duplicates and same-frame repeats are dropped; CEFR is per sentence
+    const rows = filterExamples(out.result.examples, { avoid, level }).map((e) => ({
+      user_id: userId,
+      key_expression_id: keyId,
+      kind: 'application',
+      text_fr: e.text_fr,
+      text_ko: e.text_ko,
+      structure: e.structure_fr || null,
+      level: e.cefr_level,
+      topic: e.topic || null,
+      is_quebec: e.is_quebec,
+      source_type: 'ai',
+    }));
     if (out.result.contrast?.items?.length) {
       for (const c of out.result.contrast.items as Json[]) {
         rows.push({ user_id: userId, key_expression_id: keyId, kind: 'contrast', text_fr: c.text_fr, text_ko: c.text_ko, level, topic: out.result.contrast.title_ko, is_quebec: false, source_type: 'ai', difference_ko: c.difference_ko } as Json);
@@ -535,4 +550,58 @@ async function handleExplain(admin: Admin, userId: string, body: Record<string, 
     const out = await callOpenAI({ model, system: EXPLAIN_SYSTEM_PROMPT, user: JSON.stringify(payload), schema: EXPLAIN_SCHEMA, name: 'roleplay_explain', maxTokens: 900 });
     return { response: { explanation: out.result }, tokens: out };
   });
+}
+
+// ---------------------------------------------------------------------------
+// word (only when the learner asks for a tapped word's meaning; nothing stored --
+// the client caches the answer and saves to the 단어장 only on request)
+// ---------------------------------------------------------------------------
+async function handleWord(admin: Admin, userId: string, body: Record<string, Json>) {
+  const word = str(body.word, 120).trim();
+  const sentence = str(body.sentence, 600).trim();
+  if (!word) return jsonResponse({ error: 'missing_word' }, 400);
+  const cacheKey = wordCacheKey(word, sentence);
+
+  // same word in the same sentence: answered from the cache, no AI call, not counted
+  const { data: hit } = await admin.from('word_lookup_cache').select('result').eq('user_id', userId).eq('cache_key', cacheKey).maybeSingle();
+  if (hit?.result) return jsonResponse({ ok: true, word: hit.result, cached: true });
+
+  // its OWN daily cap (ai_rate_limits.daily_word_lookups) -- never the role-play's calls;
+  // the money budget stays shared. No per-user lock: a lookup must not block a role-play turn.
+  const { data: config } = await admin.from('ai_system_config').select('*').eq('id', true).single();
+  if (!config?.ai_enabled) return jsonResponse({ error: 'ai_disabled', message: 'AI 기능이 현재 일시 중지되어 있습니다.' }, 503);
+  if (!OPENAI_API_KEY) return jsonResponse({ error: 'openai_key_not_configured' }, 500);
+  const { data: limits } = await admin.from('ai_rate_limits').select('*').eq('user_id', userId).single();
+  if (!limits) return jsonResponse({ error: 'rate_limits_not_provisioned' }, 500);
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: usage } = await admin.from('ai_daily_usage').select('estimated_cost_usd, word_lookups_count').eq('user_id', userId).eq('usage_date', today).maybeSingle();
+  if ((usage?.estimated_cost_usd ?? 0) >= config.daily_budget_usd) return jsonResponse({ error: 'daily_budget_exceeded' }, 429);
+  const { data: monthly } = await admin.from('ai_monthly_usage').select('estimated_cost_usd').eq('user_id', userId).eq('usage_month', `${today.slice(0, 7)}-01`).maybeSingle();
+  if ((monthly?.estimated_cost_usd ?? 0) >= config.monthly_budget_usd) return jsonResponse({ error: 'monthly_budget_exceeded' }, 429);
+  if ((usage?.word_lookups_count ?? 0) >= (limits.daily_word_lookups ?? 300)) return jsonResponse({ error: 'word_daily_limit_exceeded' }, 429);
+
+  const model = limits.allowed_models?.[0] ?? ROLEPLAY_MODEL_DEFAULT;
+  try {
+    const out = await callOpenAI({ model, system: WORD_SYSTEM_PROMPT, user: JSON.stringify({ selected: word, sentence: sentence || null }), schema: WORD_SCHEMA, name: 'word_in_context', maxTokens: 400 });
+    const info = sanitizeWordInfo(out.result, word);
+    const p = PRICING[model] ?? PRICING[ROLEPLAY_MODEL_DEFAULT];
+    const cost = (out.inputTokens / 1e6) * p.input + (out.outputTokens / 1e6) * p.output;
+    await admin.rpc('increment_word_lookup', { p_user_id: userId, p_cost_usd: cost });
+    try {
+      await admin.from('ai_usage_log').insert({ user_id: userId, feature: 'word_lookup', model, status: 'completed', input_tokens: out.inputTokens, output_tokens: out.outputTokens, estimated_cost_usd: cost });
+      await admin.from('word_lookup_cache').upsert({ user_id: userId, cache_key: cacheKey, word, sentence, result: info, model }, { onConflict: 'user_id,cache_key' });
+    } catch {
+      /* log / cache are best effort */
+    }
+    return jsonResponse({ ok: true, word: info, cached: false });
+  } catch (err) {
+    const message = String(err);
+    console.error('[roleplay] word_lookup_failed', err instanceof Error ? err.stack ?? err.message : err);
+    try {
+      await admin.from('ai_usage_log').insert({ user_id: userId, feature: 'word_lookup', model, status: 'failed', rejection_reason: message.slice(0, 200) });
+    } catch {
+      /* informational */
+    }
+    return jsonResponse({ error: 'openai_call_failed', message: message.slice(0, 300) }, 502);
+  }
 }

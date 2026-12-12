@@ -9,6 +9,7 @@ import {
   type PlaylistHandle,
   type PlaylistItem,
 } from '../core/ttsPlaylist';
+import { claimSpeech, releaseSpeech } from '@/lib/speechBus';
 
 export interface TtsPrefs {
   accent: 'fr-CA' | 'fr-FR';
@@ -37,6 +38,7 @@ export function useTts(opts?: { dialogueId?: string | null; roleKeys?: string[] 
   const [voices, setVoices] = useState<FrenchVoiceInfo[] | null>(null);
   const [roleVoices, setRoleVoicesState] = useState<Record<string, string | null>>({});
   const [playing, setPlaying] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [current, setCurrent] = useState<{ key: string; index: number; round: number } | null>(null);
   const handleRef = useRef<PlaylistHandle | null>(null);
   const supported = typeof window !== 'undefined' && !!window.speechSynthesis;
@@ -70,6 +72,7 @@ export function useTts(opts?: { dialogueId?: string | null; roleKeys?: string[] 
     handleRef.current?.stop();
     handleRef.current = null;
     setPlaying(false);
+    setPaused(false);
     setCurrent(null);
   }, []);
 
@@ -97,6 +100,9 @@ export function useTts(opts?: { dialogueId?: string | null; roleKeys?: string[] 
   const play = useCallback(
     (items: (PlaylistItem & { role?: string })[], o?: { rounds?: number; rate?: number; onEach?: (key: string) => void }): Promise<boolean> => {
       handleRef.current?.stop();
+      // stops any other player in the app (another page section, speakFrench loops...)
+      claimSpeech(stop);
+      setPaused(false);
       if (!items.length) return Promise.resolve(true);
       const withVoices = items.map((i) => ({ ...i, voiceURI: i.voiceURI ?? (i.role ? roleVoices[i.role] ?? null : null) }));
       setPlaying(true);
@@ -115,19 +121,32 @@ export function useTts(opts?: { dialogueId?: string | null; roleKeys?: string[] 
           if (handleRef.current === h) {
             handleRef.current = null;
             setPlaying(false);
+            setPaused(false);
             setCurrent(null);
+            releaseSpeech(stop);
           }
         },
       });
       handleRef.current = h;
       return h.done;
     },
-    [prefs, roleVoices]
+    [prefs, roleVoices, stop]
   );
+
+  const pause = useCallback(() => {
+    if (!handleRef.current) return;
+    handleRef.current.pause();
+    setPaused(true);
+  }, []);
+  const resume = useCallback(() => {
+    if (!handleRef.current) return;
+    handleRef.current.resume();
+    setPaused(false);
+  }, []);
 
   const say = (text: string, role?: string) => play([{ key: `say:${text}`, text, role }], { rounds: 1 });
 
-  return { supported, prefs, setPrefs, voices, roleVoices, setRoleVoice, play, say, stop, playing, current };
+  return { supported, prefs, setPrefs, voices, roleVoices, setRoleVoice, play, say, stop, pause, resume, playing, paused, current };
 }
 
 export type Tts = ReturnType<typeof useTts>;

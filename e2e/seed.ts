@@ -26,6 +26,10 @@ export function seededDb(): MockDb {
       communicative_goals: ['증상 설명하기', '검사 결과 이해하기'],
       grammar_structures: [{ structure: 'depuis + durée', note_ko: '기간 표현' }],
       roles: OPTOMETRY_ROLES,
+      // ipa/syllables as an older AI generation stored them -- the UI must no longer show them
+      pronunciation: [
+        { word: 'astigmatisme', ipa: 'as.tig.ma.tism', syllables: 'as-tig-ma-tisme', features_ko: '-sme 끝소리', liaison_ko: null, hangul: '아스띠그마띠슴', example_fr: null, source_type: 'ai' },
+      ],
       input_kind: 'text',
       original_text: OPTOMETRY_LINES.map((l) => `${l.speaker}: ${l.fr}`).join('\n'),
       status: 'confirmed',

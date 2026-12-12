@@ -1,3 +1,4 @@
+import { ClickableSentence } from '@/components/clickable/ClickableSentence';
 import { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { addDrillSentence, deleteError, pushToMainReview, reviewError, updateError, useDialogues, useErrors, useInvalidate } from '../data';
@@ -139,23 +140,33 @@ function ErrorCard({ e, tts, dialogueTitle }: { e: ErrorRow; tts: ReturnType<typ
           {e.transcript_raw && e.transcript_raw !== e.user_answer && <p>음성 인식 원문: {e.transcript_raw}</p>}
           {e.corrected_fr && (
             <p>
-              교정 문장: {e.corrected_fr} <SpeakBtn tts={tts} text={e.corrected_fr} />
+              교정 문장: <ClickableSentence text={e.corrected_fr} tts={tts} /> <SpeakBtn tts={tts} text={e.corrected_fr} />
             </p>
           )}
           {e.original_fr && (
             <p>
-              교재 원문: {e.original_fr} <SpeakBtn tts={tts} text={e.original_fr} />
+              교재 원문: <ClickableSentence text={e.original_fr} tts={tts} /> <SpeakBtn tts={tts} text={e.original_fr} />
             </p>
           )}
           {e.natural_alternatives.map((a) => (
             <p key={a.text_fr}>
-              자연스러운 대체 표현 (AI): {a.text_fr} {a.text_ko && <span className="text-slate-500">{a.text_ko}</span>} <SpeakBtn tts={tts} text={a.text_fr} />
+              자연스러운 대체 표현 (AI): <ClickableSentence text={a.text_fr} tts={tts} /> {a.text_ko && <span className="text-slate-500">{a.text_ko}</span>} <SpeakBtn tts={tts} text={a.text_fr} />
             </p>
           ))}
           {e.meaning_ko && <p>뜻: {e.meaning_ko}</p>}
           {e.explanation_ko && <p>문법 설명: {e.explanation_ko}</p>}
           {e.expression_fr && <p>핵심 표현: {e.expression_fr}</p>}
-          {e.examples.length > 0 && <p>예문: {e.examples.join(' / ')}</p>}
+          {e.examples.length > 0 && (
+            <p>
+              예문:{' '}
+              {e.examples.map((x, i) => (
+                <span key={x}>
+                  {i > 0 && ' / '}
+                  <ClickableSentence text={x} tts={tts} />
+                </span>
+              ))}
+            </p>
+          )}
           {e.review_history.length > 0 && <p className="text-slate-400">복습 기록: {e.review_history.map((h) => `${h.at.slice(5, 10)} ${h.correct ? '○' : '✗'}`).join(' · ')}</p>}
           <div className="flex flex-wrap gap-2">
             <Btn
