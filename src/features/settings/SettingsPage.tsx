@@ -2,6 +2,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useSettings } from '@/contexts/SettingsContext';
 import { Link } from 'react-router-dom';
 import { isAdminSession } from '@/lib/isAdmin';
+import { FrenchVoiceSettings } from '@/features/settings/FrenchVoiceSettings';
 
 export default function SettingsPage() {
   const { user, session, signOut } = useAuth();
@@ -106,6 +107,8 @@ export default function SettingsPage() {
         />
         <p className="mt-1 text-xs text-slate-400">높을수록 복습 간격이 짧아지고 더 자주 복습합니다 (FSRS 설정값).</p>
       </div>
+
+      <FrenchVoiceSettings />
 
       {/* 메뉴 숨김은 편의 기능일 뿐 -- 실제 권한은 admin-prompts 함수가 서버에서 확인 */}
       {isAdminSession(session) && (

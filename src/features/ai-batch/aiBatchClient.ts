@@ -247,6 +247,37 @@ export async function analyzeDetailed(expressionFr: string): Promise<DetailedAna
   }
 }
 
+export type AnalysisPart = 'examples' | 'grammar' | 'key_word_uses';
+
+export interface PartialAnalysisResult {
+  status: 'success' | 'failed';
+  result?: Record<string, unknown>;
+  promptVersion?: string;
+  /** examples kept / dropped / extra calls (examples part and full analysis) */
+  examples?: { kept: number; dropped: number; top_up_rounds: number; insufficient: boolean } | null;
+  error?: string;
+}
+
+/**
+ * Re-analyses ONE part of a saved expression ("응용 예문만 재생성",
+ * "문법 설명만 재분석", "핵심 단어의 다양한 쓰임만 재분석"). Nothing is
+ * written here -- applyPartialAnalysis merges it only on success.
+ */
+export async function analyzePart(expressionFr: string, part: AnalysisPart, corePattern?: string | null): Promise<PartialAnalysisResult> {
+  try {
+    const { data, error, response } = await supabase.functions.invoke('analyze-batch', {
+      body: { sentences: [expressionFr], detailed: true, part, core_pattern: corePattern ?? null },
+    });
+    if (error) return { status: 'failed', error: await describeInvokeError(response) };
+    if (!data?.ok || !Array.isArray(data.results) || data.results.length !== 1 || data.part !== part) {
+      return { status: 'failed', error: data?.error ?? (data?.ok && data.part !== part ? 'function_not_updated' : 'invalid_response') };
+    }
+    return { status: 'success', result: data.results[0], promptVersion: serverPromptVersion(data), examples: data.examples ?? null };
+  } catch (err) {
+    return { status: 'failed', error: err instanceof Error ? err.message : 'unknown_error' };
+  }
+}
+
 /**
  * supabase-js's invoke() error.message is always the generic "Edge Function
  * returned a non-2xx status code" -- the ACTUAL status code and response

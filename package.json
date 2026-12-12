@@ -12,6 +12,7 @@
     "import:csv": "tsx scripts/import-csv.ts",
     "backfill:analysis": "tsx scripts/backfill-analysis.ts",
     "eval:analysis": "tsx scripts/eval-detailed-analysis.ts",
+    "eval:quality": "tsx scripts/eval-expression-quality.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

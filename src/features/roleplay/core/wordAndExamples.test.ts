@@ -41,12 +41,12 @@ describe('application examples prompt', () => {
   it('contains the naturalness, variety, translation, per-sentence CEFR and self-check rules', () => {
     expect(prompt).toMatch(/Naturalness/);
     expect(prompt).toMatch(/DIFFERENT grammatical frame/);
-    expect(prompt).toMatch(/Changing only the subject, a noun or an adjective is NOT a new structure/);
-    expect(prompt).toMatch(/Korean translation \(text_ko\): faithful/);
-    expect(prompt).toMatch(/rate EACH sentence on its own/);
+    expect(prompt).toMatch(/Changing only the subject, a noun, a place or an adjective is NOT a new frame/);
+    expect(prompt).toMatch(/text_ko: faithful/);
+    expect(prompt).toMatch(/estimate for EACH sentence/);
     expect(prompt).toMatch(/SELF-CHECK BEFORE OUTPUT/);
     expect(prompt).toMatch(/French only/);
-    expect(prompt).toMatch(/Never use Korean grammar terms/);
+    expect(prompt).toMatch(/never Korean grammar terms, never both/);
     expect(prompt).toContain('"Il a tendance à oublier."');
   });
 

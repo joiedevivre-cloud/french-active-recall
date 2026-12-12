@@ -189,3 +189,24 @@ export function playFrench(
   });
   return handle;
 }
+
+export interface FrenchVoiceStatus {
+  /** ok: a voice of the wanted accent; other_accent: only another French accent;
+   *  none: voices listed but no French one (nothing is played); unknown: the browser lists no voices */
+  state: 'ok' | 'other_accent' | 'none' | 'unknown';
+  voice: { name: string; lang: string; local: boolean } | null;
+  frenchVoices: { name: string; lang: string; local: boolean }[];
+  hasCA: boolean;
+  hasFR: boolean;
+}
+
+/** What the app will actually read French with on this device, for the settings screen. */
+export function frenchVoiceStatus(voices: readonly (VoiceLike & { voiceURI?: string })[], accent: FrenchAccent): FrenchVoiceStatus {
+  const french = voices.filter((v) => normLang(v.lang).startsWith('fr'));
+  const info = (v: VoiceLike) => ({ name: v.name, lang: v.lang, local: v.localService ?? true });
+  const { voice, matched } = pickFrenchVoice(voices, accent);
+  const hasCA = french.some((v) => normLang(v.lang) === 'fr-ca');
+  const hasFR = french.some((v) => normLang(v.lang) === 'fr-fr');
+  const state = voices.length === 0 ? 'unknown' : !voice ? 'none' : matched ? 'ok' : 'other_accent';
+  return { state, voice: voice ? info(voice) : null, frenchVoices: french.map(info), hasCA, hasFR };
+}

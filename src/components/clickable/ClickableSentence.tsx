@@ -23,6 +23,8 @@ interface ClickableSentenceProps {
   className?: string;
   /** false = no AI meaning button (e.g. the front of a flashcard, where it would give the answer away). */
   allowLookup?: boolean;
+  /** [start, end) character range to emphasize (the key expression inside an example). */
+  highlight?: [number, number] | null;
 }
 
 /**
@@ -33,7 +35,7 @@ interface ClickableSentenceProps {
  * several words are selected; neighbouring words play as one phrase.
  * Selecting never saves anything.
  */
-export function ClickableSentence({ text, tts: pageTts, role, selKey, className = '', allowLookup = true }: ClickableSentenceProps) {
+export function ClickableSentence({ text, tts: pageTts, role, selKey, className = '', allowLookup = true, highlight = null }: ClickableSentenceProps) {
   const autoKey = useId();
   const key = selKey ?? autoKey;
   const shared = useSharedTts();
@@ -79,7 +81,8 @@ export function ClickableSentence({ text, tts: pageTts, role, selKey, className 
               onKeyDown={onWord(t.wordIndex, t.text)}
               className={`cursor-pointer touch-manipulation rounded-sm [box-decoration-break:clone] [-webkit-box-decoration-break:clone] ${
                 selected.has(t.wordIndex) ? 'bg-amber-200 text-slate-900 dark:bg-amber-600 dark:text-white' : 'hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
-              }`}
+              }${highlight && t.start < highlight[1] && t.end > highlight[0] ? ' font-semibold text-indigo-700 underline decoration-indigo-300 decoration-2 underline-offset-2 dark:text-indigo-300' : ''}`}
+              data-key-expression={highlight && t.start < highlight[1] && t.end > highlight[0] ? '' : undefined}
             >
               {t.text}
             </span>
@@ -274,6 +277,7 @@ function SingleDetails({ group, sentence, allowLookup }: { group: SelectionGroup
           <ForvoLink key={b} term={b} label={`원형 “${b}”으로 Forvo 검색`} />
         ))}
       </span>
+      <span data-testid="voice-kind-note" className="mt-0.5 block text-[11px] text-slate-400">Forvo = 원어민 실제 녹음 · ▶ 듣기 = 기기 합성 음성(TTS)</span>
       {bases.length === 0 && !info && allowLookup && group.wordIndexes.length === 1 && (
         <span className="mt-0.5 block text-[11px] text-slate-500">Forvo에 이 형태가 없으면 “뜻·classe·lemme 보기”로 원형(lemme)을 확인한 뒤 원형으로 검색할 수 있어요.</span>
       )}

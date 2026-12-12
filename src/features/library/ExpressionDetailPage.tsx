@@ -7,6 +7,8 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   analyzeDetailed,
+  analyzePart,
+  type AnalysisPart,
   type SentenceStructure,
   type VocabularyItem,
   type CorePattern,
@@ -15,7 +17,7 @@ import {
   type ExampleSentence,
   type KeyWordUses,
 } from '@/features/ai-batch/aiBatchClient';
-import { applyAnalysisResult, markAnalyzing } from '@/features/ai-batch/applyAnalysisResult';
+import { applyAnalysisResult, applyPartialAnalysis, markAnalyzing } from '@/features/ai-batch/applyAnalysisResult';
 import { effectiveAnalysisState } from '@/features/ai-batch/staleAnalysis';
 import { analyzeLemmaBatch } from '@/features/vocabulary/lemmaClient';
 import { ExpressionPracticeSection } from '@/features/practice/ExpressionPracticeSection';
@@ -78,12 +80,24 @@ function speak(text: string) {
   speakFrench(text);
 }
 
+const PART_BUTTON: Record<AnalysisPart, string> = {
+  examples: '응용 예문만 재생성',
+  grammar: '문법 설명만 재분석',
+  key_word_uses: '핵심 단어 쓰임만 재분석',
+};
+const PART_LABEL: Record<AnalysisPart, string> = {
+  examples: '응용 예문',
+  grammar: '문법 설명',
+  key_word_uses: '핵심 단어의 다양한 쓰임',
+};
+
 export default function ExpressionDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisNotice, setAnalysisNotice] = useState<string | null>(null);
 
   const { data: expr, isLoading } = useQuery({
     queryKey: ['expression-detail', id],
@@ -147,18 +161,55 @@ export default function ExpressionDetailPage() {
     mutationFn: async () => {
       if (!expr) return;
       setAnalysisError(null);
+      setAnalysisNotice(null);
+      const hadAnalysis = !!expr.detailed_analysis;
+      const previousStatus = expr.ai_analysis_status;
       await markAnalyzing([expr.id]);
       invalidate();
       const result = await analyzeDetailed(expr.expression_fr);
-      if (result.status === 'failed') {
+      if (result.status === 'failed' || !result.result) {
         setAnalysisError(result.error ?? 'unknown_error');
-        await applyAnalysisResult(expr.id, null);
+        if (hadAnalysis) {
+          // re-analysis failed: the saved analysis was never touched -- only put the status back
+          await supabase.from('expressions').update({ ai_analysis_status: previousStatus === 'analyzing' ? 'completed' : previousStatus }).eq('id', expr.id);
+          setAnalysisNotice('기존 분석 내용은 그대로 유지했습니다.');
+        } else {
+          await applyAnalysisResult(expr.id, null);
+        }
         return;
       }
-      await applyAnalysisResult(expr.id, result.result ?? null, result.promptVersion);
+      await applyAnalysisResult(expr.id, result.result, result.promptVersion);
+      setAnalysisNotice(hadAnalysis ? '전체 재분석을 마쳤습니다.' : '상세 분석을 만들었습니다.');
     },
     onSettled: invalidate,
   });
+
+  // 표현장 re-analysis of one part: merged only when the new part is usable
+  const runPartAnalysis = useMutation({
+    mutationFn: async (part: AnalysisPart) => {
+      if (!expr) return;
+      setAnalysisError(null);
+      setAnalysisNotice(null);
+      const result = await analyzePart(expr.expression_fr, part, expr.detailed_analysis?.core_pattern?.pattern ?? null);
+      if (result.status === 'failed' || !result.result) {
+        setAnalysisError(`${result.error ?? 'unknown_error'} — 기존 내용은 그대로 유지했습니다.`);
+        return;
+      }
+      const saved = await applyPartialAnalysis(expr.id, part, result.result, result.promptVersion);
+      if (!saved) {
+        setAnalysisError('새 분석 결과가 비어 있어 저장하지 않았습니다 — 기존 내용은 그대로 유지했습니다.');
+        return;
+      }
+      const ex = result.examples;
+      setAnalysisNotice(
+        part === 'examples' && ex
+          ? `응용 예문 ${ex.kept}개를 새로 만들었습니다${ex.top_up_rounds ? ` (검증에서 빠진 ${ex.dropped}개를 ${ex.top_up_rounds}회 보충)` : ''}${ex.insufficient ? ' — 자연스러운 예문이 3개 미만입니다.' : '.'}`
+          : `${PART_LABEL[part]}을(를) 다시 분석했습니다.`
+      );
+    },
+    onSettled: invalidate,
+  });
+  const busy = runDetailedAnalysis.isPending || runPartAnalysis.isPending;
 
   if (isLoading || !expr) {
     return <div className="p-5 text-sm text-slate-400">불러오는 중...</div>;
@@ -257,17 +308,43 @@ export default function ExpressionDetailPage() {
         )}
       </section>
 
-      {/* AI 다시 분석 */}
-      <div>
-        <button
-          onClick={() => runDetailedAnalysis.mutate()}
-          disabled={runDetailedAnalysis.isPending || state === 'analyzing'}
-          className="w-full rounded-full bg-blue-600 py-3 text-sm font-semibold text-white disabled:opacity-40"
-        >
-          {state === 'analyzing' ? 'AI 분석 중...' : analysis ? 'AI 다시 분석' : '상세 분석 만들기'}
-        </button>
+      {/* AI 분석 / 재분석 -- id, review records, stats, favorites and study_meta are never touched */}
+      <div data-testid="reanalysis">
+        {analysis ? (
+          <div className="flex flex-col gap-2 rounded-2xl border border-blue-100 bg-blue-50/50 p-3">
+            <p className="text-xs font-semibold text-slate-600">AI 재분석 <span className="font-normal text-slate-400">· 복습 기록·통계·즐겨찾기는 그대로, 실패하면 기존 내용 유지</span></p>
+            <button
+              onClick={() => runDetailedAnalysis.mutate()}
+              disabled={busy || state === 'analyzing'}
+              className="w-full rounded-full bg-blue-600 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              {state === 'analyzing' || runDetailedAnalysis.isPending ? 'AI 분석 중...' : '전체 재분석'}
+            </button>
+            <div className="grid grid-cols-3 gap-2">
+              {(['examples', 'grammar', 'key_word_uses'] as AnalysisPart[]).map((part) => (
+                <button
+                  key={part}
+                  onClick={() => runPartAnalysis.mutate(part)}
+                  disabled={busy || state === 'analyzing'}
+                  className="rounded-xl border border-blue-200 bg-white px-2 py-2 text-xs font-medium text-blue-700 disabled:opacity-40"
+                >
+                  {runPartAnalysis.isPending && runPartAnalysis.variables === part ? '분석 중...' : PART_BUTTON[part]}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <button
+            onClick={() => runDetailedAnalysis.mutate()}
+            disabled={busy || state === 'analyzing'}
+            className="w-full rounded-full bg-blue-600 py-3 text-sm font-semibold text-white disabled:opacity-40"
+          >
+            {state === 'analyzing' ? 'AI 분석 중...' : '상세 분석 만들기'}
+          </button>
+        )}
         {state === 'stalled' && <p className="mt-1 text-xs text-amber-600">이전 요청이 응답 없이 멈췄습니다. 다시 눌러주세요.</p>}
-        {analysisError && <p className="mt-1 text-xs text-red-500">분석 실패: {analysisError}</p>}
+        {analysisError && <p data-testid="reanalysis-error" className="mt-1 text-xs text-red-500">분석 실패: {analysisError}</p>}
+        {analysisNotice && <p data-testid="reanalysis-notice" className="mt-1 text-xs text-emerald-700">{analysisNotice}</p>}
       </div>
 
       <ManualDetailedAnalysisPanel expressionId={expr.id} sentence={expr.expression_fr} onSaved={invalidate} />

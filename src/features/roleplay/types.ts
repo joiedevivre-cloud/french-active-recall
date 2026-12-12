@@ -135,6 +135,36 @@ export interface ExampleRow {
   is_quebec: boolean;
   source_type: SourceType;
   created_at: string;
+  /** 0026: independent AI review (null = not reviewed yet; never a native-speaker check) */
+  review_status?: ExampleReviewStatus | null;
+  review?: ExampleReview | null;
+  reviewed_at?: string | null;
+  details?: ExampleDetails | null;
+}
+
+export type ExampleReviewStatus = 'pass' | 'revise' | 'meaning_error' | 'grammar_error' | 'unnatural' | 'uncertain';
+
+export interface ExampleReview {
+  status: ExampleReviewStatus;
+  scores: Record<'grammar' | 'meaning' | 'naturalness' | 'collocation' | 'realism' | 'translation' | 'usage' | 'cefr', number>;
+  reason_ko: string;
+  corrected_fr: string;
+  corrected_ko: string;
+  cefr_estimate: string;
+  uncertain: boolean;
+  duplicate_of: number;
+  model: string;
+  version: string;
+  ko_fixed?: boolean;
+  previous?: { text_fr: string; text_ko: string | null; reason_ko?: string; status?: ExampleReviewStatus | null };
+}
+
+export interface ExampleDetails {
+  expression_span?: string;
+  expression_fr?: string;
+  meaning_ko?: string;
+  common_error_ko?: string;
+  variety?: 'standard' | 'quebec' | 'both';
 }
 
 export interface ThematicVocabRow {

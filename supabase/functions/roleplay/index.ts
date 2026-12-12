@@ -45,12 +45,22 @@ import {
   buildVocabPrompt,
   sanitizeEvaluation,
   sanitizeWordInfo,
-  filterExamples,
+  EXAMPLES_SYSTEM_PROMPT,
   wordCacheKey,
   verbatimCheck,
   type CorrectionMode,
 } from '../_shared/roleplay.ts';
 import { base64ByteLength } from '../_shared/transcribe.ts';
+import {
+  REVIEW_SCHEMA,
+  REVIEW_SYSTEM_PROMPT,
+  acceptance,
+  buildReviewUserMessage,
+  normalizeVerdicts,
+  runValidatedExamples,
+  summarizeRejections,
+  toStoredReview,
+} from '../_shared/exampleReview.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -91,6 +101,8 @@ Deno.serve(async (req) => {
   const handlers: Record<string, (a: Admin, u: string, b: Record<string, Json>) => Promise<Response>> = {
     analyze: handleAnalyze,
     examples: handleExamples,
+    reviewExamples: handleReviewExamples,
+    replaceExample: handleReplaceExample,
     variants: handleVariants,
     feedback: handleFeedback,
     check: handleCheck,
@@ -270,46 +282,276 @@ async function handleAnalyze(admin: Admin, userId: string, body: Record<string, 
 // ---------------------------------------------------------------------------
 // examples (stored, source_type='ai')
 // ---------------------------------------------------------------------------
+const EXAMPLE_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+const EXAMPLE_TIME_BUDGET_MS = 100_000;
+
+/** Generate -> independent Validate -> Regenerate (max 3) -> Final validate, shared by examples / replaceExample. */
+function examplePipeline(model: string, tokens: { inputTokens: number; outputTokens: number }, ke: Json, opts: { level: string; topics: string[]; avoid: string[]; withContrast: boolean }) {
+  let firstResult: Json | null = null;
+  const add = (o: { inputTokens: number; outputTokens: number }) => {
+    tokens.inputTokens += o.inputTokens;
+    tokens.outputTokens += o.outputTokens;
+  };
+  const started = Date.now();
+  const run = (target: number) =>
+    runValidatedExamples({
+      target,
+      // Edge Functions stop at ~150 s: no new regeneration round after 100 s
+      canContinue: () => Date.now() - started < EXAMPLE_TIME_BUDGET_MS,
+      expression: ke.expression_fr,
+      avoidTexts: opts.avoid,
+      model,
+      generate: async (need, kept, rejected) => {
+        const out = await callOpenAI({
+          model,
+          system: EXAMPLES_SYSTEM_PROMPT,
+          user: buildExamplesPrompt({
+            expressionFr: ke.expression_fr,
+            structure: ke.structure,
+            sourceSentence: ke.source_sentence_fr,
+            meaningKo: ke.expression_ko,
+            level: opts.level,
+            topics: opts.topics,
+            avoid: [...opts.avoid, ...kept.map((k) => k.text_fr)],
+            count: need,
+            withContrast: firstResult === null && opts.withContrast,
+            keptFrames: kept.map((k) => k.structure_fr).filter(Boolean),
+            rejected: rejected.filter((r) => r.status !== 'filtered'),
+          }),
+          schema: EXAMPLES_SCHEMA,
+          name: 'roleplay_examples',
+          maxTokens: 6000,
+        });
+        add(out);
+        if (firstResult === null) firstResult = out.result;
+        return (Array.isArray(out.result.examples) ? out.result.examples : []).filter((e: Json) => typeof e?.text_fr === 'string');
+      },
+      review: async (candidates, kept) => {
+        const out = await callOpenAI({
+          model,
+          system: REVIEW_SYSTEM_PROMPT,
+          user: buildReviewUserMessage({ meaningKo: ke.expression_ko, construction: ke.structure, candidates, existing: [...opts.avoid, ...kept.map((k) => k.text_fr)] }),
+          schema: REVIEW_SCHEMA,
+          name: 'example_review',
+          maxTokens: 3500,
+        });
+        add(out);
+        return out.result;
+      },
+    });
+  return { run, first: () => firstResult };
+}
+
+// ---------------------------------------------------------------------------
+// examples (stored, source_type='ai'): only sentences that passed the review
+// ---------------------------------------------------------------------------
 async function handleExamples(admin: Admin, userId: string, body: Record<string, Json>) {
   const keyId = str(body.keyExpressionId, 64);
-  const { data: ke } = await admin.from('key_expressions').select('id, expression_fr, structure, source_sentence_fr').eq('id', keyId).eq('user_id', userId).maybeSingle();
+  const { data: ke } = await admin.from('key_expressions').select('id, expression_fr, expression_ko, structure, source_sentence_fr').eq('id', keyId).eq('user_id', userId).maybeSingle();
   if (!ke) return jsonResponse({ error: 'key_expression_not_found' }, 404);
-  const level = ['A2', 'B1', 'B2'].includes(body.level) ? body.level : 'B1';
+  const level = EXAMPLE_LEVELS.includes(body.level) ? body.level : 'B1';
   const topics: string[] = Array.isArray(body.topics) ? body.topics.map((t: unknown) => str(t, 40)).filter(Boolean).slice(0, 6) : [];
-  const count = Math.max(1, Math.min(10, Number(body.count) || 5));
+  const count = Math.max(1, Math.min(6, Number(body.count) || 5));
   const { data: existing } = await admin.from('roleplay_examples').select('text_fr').eq('key_expression_id', keyId).eq('user_id', userId).limit(80);
   const avoid = (existing ?? []).map((r: Json) => r.text_fr);
 
   return withAi(admin, userId, async (model) => {
-    const out = await callOpenAI({
-      model,
-      system: 'You write natural, grammatically varied example sentences for French learners and check them before answering. Grammar terms in French only. Output JSON only.',
-      user: buildExamplesPrompt({ expressionFr: ke.expression_fr, structure: ke.structure, sourceSentence: ke.source_sentence_fr, level, topics, count, avoid, withContrast: body.withContrast === true }),
-      schema: EXAMPLES_SCHEMA,
-      name: 'roleplay_examples',
-      maxTokens: 4000,
-    });
-    // self-check failures, duplicates and same-frame repeats are dropped; CEFR is per sentence
-    const rows = filterExamples(out.result.examples, { avoid, level }).map((e) => ({
+    const tokens = { inputTokens: 0, outputTokens: 0 };
+    const pipe = examplePipeline(model, tokens, ke, { level, topics, avoid, withContrast: body.withContrast === true });
+    const result = await pipe.run(count);
+    const first = pipe.first() as Json | null;
+    const now = new Date().toISOString();
+    const rows: Json[] = result.examples.map((e) => ({
       user_id: userId,
       key_expression_id: keyId,
       kind: 'application',
-      text_fr: e.text_fr,
-      text_ko: e.text_ko,
-      structure: e.structure_fr || null,
-      level: e.cefr_level,
-      topic: e.topic || null,
-      is_quebec: e.is_quebec,
+      text_fr: String(e.text_fr).trim(),
+      text_ko: (e.text_ko ?? '').trim(),
+      structure: (e.structure_fr ?? '').trim().slice(0, 160) || null,
+      level: EXAMPLE_LEVELS.includes(e.cefr_level) ? e.cefr_level : level,
+      topic: (e.topic ?? '').trim().slice(0, 60) || null,
+      is_quebec: e.is_quebec === true,
       source_type: 'ai',
+      review_status: e.review.status,
+      review: e.review,
+      reviewed_at: now,
+      details: { expression_span: (e.expression_span ?? '').slice(0, 120) },
     }));
-    if (out.result.contrast?.items?.length) {
-      for (const c of out.result.contrast.items as Json[]) {
-        rows.push({ user_id: userId, key_expression_id: keyId, kind: 'contrast', text_fr: c.text_fr, text_ko: c.text_ko, level, topic: out.result.contrast.title_ko, is_quebec: false, source_type: 'ai', difference_ko: c.difference_ko } as Json);
+
+    // comparison card: its sentences go through the same independent review; failed ones are not saved
+    let contrastDropped = 0;
+    const items: Json[] = first?.contrast?.items ?? [];
+    if (items.length) {
+      const review = await callOpenAI({
+        model,
+        system: REVIEW_SYSTEM_PROMPT,
+        user: buildReviewUserMessage({ candidates: items.map((c) => ({ text_fr: c.example_fr, text_ko: c.example_ko, expression: c.expression_fr, structure_fr: c.structure_fr })) }),
+        schema: REVIEW_SCHEMA,
+        name: 'example_review',
+        maxTokens: 3000,
+      }).catch(() => null);
+      if (review) {
+        tokens.inputTokens += review.inputTokens;
+        tokens.outputTokens += review.outputTokens;
       }
+      const verdicts = normalizeVerdicts(review?.result ?? { items: [] }, items.length);
+      items.forEach((c, i) => {
+        const a = acceptance(verdicts[i]);
+        if (!a.accepted) return void contrastDropped++;
+        rows.push({
+          user_id: userId,
+          key_expression_id: keyId,
+          kind: 'contrast',
+          text_fr: c.example_fr,
+          text_ko: a.fixedKo ?? c.example_ko,
+          structure: c.structure_fr || null,
+          usage_ko: c.usage_ko || null,
+          register_ko: c.register_ko || null,
+          difference_ko: c.difference_ko || null,
+          level,
+          topic: first.contrast.title_ko,
+          is_quebec: c.variety === 'quebec',
+          source_type: 'ai',
+          review_status: 'pass',
+          review: toStoredReview(verdicts[i], model, a.fixedKo ? { ko_fixed: true, status: 'pass' } : {}),
+          reviewed_at: now,
+          details: { expression_fr: c.expression_fr, meaning_ko: c.meaning_ko, common_error_ko: c.common_error_ko, variety: c.variety },
+        });
+      });
     }
+
     const { data: inserted, error } = rows.length ? await admin.from('roleplay_examples').insert(rows).select('*') : { data: [], error: null };
     if (error) throw new Error(`examples_insert_failed: ${error.message}`);
-    return { response: { examples: inserted }, tokens: out };
+    return {
+      response: {
+        examples: inserted,
+        meta: {
+          requested: count,
+          kept: result.examples.length,
+          shortfall: result.shortfall,
+          regenerations: result.regenerations,
+          rejected: result.rejected.length,
+          rejected_summary: summarizeRejections(result.rejected),
+          contrast_dropped: contrastDropped,
+          topic_fit: first?.topic_fit ?? null,
+          profile: first?.profile ?? null,
+        },
+      },
+      tokens,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// reviewExamples: re-review stored AI examples (text is never changed here)
+// ---------------------------------------------------------------------------
+async function handleReviewExamples(admin: Admin, userId: string, body: Record<string, Json>) {
+  const keyId = str(body.keyExpressionId, 64);
+  const { data: ke } = await admin.from('key_expressions').select('id, expression_fr, expression_ko, structure').eq('id', keyId).eq('user_id', userId).maybeSingle();
+  if (!ke) return jsonResponse({ error: 'key_expression_not_found' }, 404);
+  const ids: string[] = Array.isArray(body.exampleIds) ? body.exampleIds.map((x: unknown) => str(x, 64)).filter(Boolean).slice(0, 20) : [];
+  let q = admin.from('roleplay_examples').select('*').eq('key_expression_id', keyId).eq('user_id', userId).eq('source_type', 'ai');
+  if (ids.length) q = q.in('id', ids);
+  const { data: rows } = await q.order('created_at').limit(20);
+  const list: Json[] = rows ?? [];
+  if (!list.length) return jsonResponse({ ok: true, examples: [], skipped: 'no_ai_examples' });
+
+  return withAi(admin, userId, async (model) => {
+    const out = await callOpenAI({
+      model,
+      system: REVIEW_SYSTEM_PROMPT,
+      user: buildReviewUserMessage({
+        meaningKo: ke.expression_ko,
+        construction: ke.structure,
+        candidates: list.map((r) => ({ text_fr: r.text_fr, text_ko: r.text_ko ?? '', expression: r.kind === 'contrast' ? r.details?.expression_fr ?? ke.expression_fr : ke.expression_fr, structure_fr: r.structure ?? '', cefr_level: r.level ?? '' })),
+      }),
+      schema: REVIEW_SCHEMA,
+      name: 'example_review',
+      maxTokens: 4000,
+    });
+    const verdicts = normalizeVerdicts(out.result, list.length);
+    const now = new Date().toISOString();
+    const updated: Json[] = [];
+    for (const [i, r] of list.entries()) {
+      // keep the record of an earlier replacement
+      const review = toStoredReview(verdicts[i], model, r.review?.previous ? { previous: r.review.previous } : {});
+      const { data } = await admin.from('roleplay_examples').update({ review_status: review.status, review, reviewed_at: now }).eq('id', r.id).eq('user_id', userId).select('*').maybeSingle();
+      if (data) updated.push(data);
+    }
+    return { response: { examples: updated }, tokens: out };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// replaceExample: "잘못된 예문 다시 생성" -- same row (id, listen_count kept),
+// new sentence only if it passes the review; otherwise nothing changes
+// ---------------------------------------------------------------------------
+async function handleReplaceExample(admin: Admin, userId: string, body: Record<string, Json>) {
+  const exampleId = str(body.exampleId, 64);
+  const { data: row } = await admin.from('roleplay_examples').select('*').eq('id', exampleId).eq('user_id', userId).maybeSingle();
+  if (!row) return jsonResponse({ error: 'example_not_found' }, 404);
+  if (row.source_type !== 'ai' || row.kind !== 'application') return jsonResponse({ error: 'not_replaceable' }, 400);
+  const { data: ke } = await admin.from('key_expressions').select('id, expression_fr, expression_ko, structure, source_sentence_fr').eq('id', row.key_expression_id).eq('user_id', userId).maybeSingle();
+  if (!ke) return jsonResponse({ error: 'key_expression_not_found' }, 404);
+  const { data: siblings } = await admin.from('roleplay_examples').select('text_fr').eq('key_expression_id', ke.id).eq('user_id', userId).neq('id', row.id).limit(80);
+  const avoid = (siblings ?? []).map((r: Json) => r.text_fr);
+  const level = EXAMPLE_LEVELS.includes(body.level) ? body.level : EXAMPLE_LEVELS.includes(row.level) ? row.level : 'B1';
+
+  return withAi(admin, userId, async (model) => {
+    const tokens = { inputTokens: 0, outputTokens: 0 };
+    let replacement: { text_fr: string; text_ko: string; structure_fr: string; cefr_level: string; topic: string; expression_span: string; is_quebec: boolean; review: Json } | null = null;
+
+    // 1. the reviewer's own correction, if it passes a fresh review
+    const corrected = row.review?.corrected_fr?.trim();
+    if (corrected && corrected !== row.text_fr) {
+      const out = await callOpenAI({
+        model,
+        system: REVIEW_SYSTEM_PROMPT,
+        user: buildReviewUserMessage({ meaningKo: ke.expression_ko, construction: ke.structure, candidates: [{ text_fr: corrected, text_ko: row.review.corrected_ko ?? '', expression: ke.expression_fr, structure_fr: row.structure ?? '' }], existing: avoid }),
+        schema: REVIEW_SCHEMA,
+        name: 'example_review',
+        maxTokens: 1500,
+      });
+      tokens.inputTokens += out.inputTokens;
+      tokens.outputTokens += out.outputTokens;
+      const v = normalizeVerdicts(out.result, 1)[0];
+      const a = acceptance(v);
+      if (a.accepted) {
+        replacement = { text_fr: corrected, text_ko: a.fixedKo ?? row.review.corrected_ko ?? '', structure_fr: row.structure ?? '', cefr_level: v.cefr_estimate || row.level || level, topic: row.topic ?? '', expression_span: '', is_quebec: row.is_quebec, review: toStoredReview(v, model, a.fixedKo ? { ko_fixed: true, status: 'pass' } : {}) };
+      }
+    }
+    // 2. otherwise a new sentence through the full pipeline
+    let meta: Json = null;
+    if (!replacement) {
+      const pipe = examplePipeline(model, tokens, ke, { level, topics: row.topic ? [row.topic] : [], avoid: [...avoid, row.text_fr], withContrast: false });
+      const result = await pipe.run(1);
+      meta = { regenerations: result.regenerations, rejected_summary: summarizeRejections(result.rejected) };
+      const e = result.examples[0];
+      if (e) replacement = { text_fr: e.text_fr, text_ko: e.text_ko, structure_fr: e.structure_fr, cefr_level: e.cefr_level, topic: e.topic, expression_span: e.expression_span, is_quebec: e.is_quebec, review: e.review };
+    }
+    if (!replacement) {
+      return { response: { replaced: false, example: row, meta, message: '검수 기준을 통과한 새 문장을 만들지 못해 기존 문장을 그대로 두었습니다.' }, tokens };
+    }
+    const { data: updated, error } = await admin
+      .from('roleplay_examples')
+      .update({
+        text_fr: replacement.text_fr.trim(),
+        text_ko: replacement.text_ko.trim(),
+        structure: replacement.structure_fr.trim().slice(0, 160) || null,
+        level: EXAMPLE_LEVELS.includes(replacement.cefr_level) ? replacement.cefr_level : level,
+        topic: replacement.topic.trim().slice(0, 60) || row.topic,
+        is_quebec: replacement.is_quebec,
+        review_status: 'pass',
+        review: { ...replacement.review, previous: { text_fr: row.text_fr, text_ko: row.text_ko, reason_ko: row.review?.reason_ko ?? '', status: row.review_status } },
+        reviewed_at: new Date().toISOString(),
+        details: { ...(row.details ?? {}), expression_span: replacement.expression_span.slice(0, 120) },
+      })
+      .eq('id', row.id)
+      .eq('user_id', userId)
+      .select('*')
+      .single();
+    if (error) throw new Error(`example_update_failed: ${error.message}`);
+    return { response: { replaced: true, example: updated, meta }, tokens };
   });
 }
 

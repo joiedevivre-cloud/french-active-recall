@@ -24,6 +24,14 @@ import {
   buildResponseSchema,
 } from '../_shared/detailedAnalysisSchema.ts';
 import { buildSystemPrompt, DETAILED_PROMPT_VERSION } from '../_shared/prompts/detailedAnalysis.ts';
+import {
+  ANALYSIS_PARTS,
+  PART_MAX_OUTPUT_TOKENS,
+  buildPartSystemPrompt,
+  collectDetailedExamples,
+  partSchema,
+  type AnalysisPart,
+} from '../_shared/prompts/partialAnalysis.ts';
 
 // No generated Database types in this repo: `ReturnType<typeof createClient>`
 // gives every table the type `never` (deno check errors). Untyped alias,
@@ -143,10 +151,19 @@ Deno.serve(async (req) => {
 
   let sentences: string[] | undefined;
   let detailed = false;
+  // 표현장 re-analysis of one part only (see _shared/prompts/partialAnalysis.ts)
+  let part: AnalysisPart | null = null;
+  let corePattern: string | null = null;
   try {
     const body = await req.json();
     sentences = body?.sentences;
     detailed = body?.detailed === true;
+    if (body?.part != null) {
+      if (!ANALYSIS_PARTS.includes(body.part)) return jsonResponse({ error: 'invalid_part' }, 400);
+      part = body.part;
+      detailed = true;
+      corePattern = typeof body?.core_pattern === 'string' ? body.core_pattern.slice(0, 200) : null;
+    }
   } catch {
     return jsonResponse({ error: 'invalid_json_body' }, 400);
   }
@@ -240,21 +257,62 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'openai_key_not_configured' }, 500);
     }
 
-    let results: (BatchItemResult | DetailedBatchItemResult)[];
+    let results: (BatchItemResult | DetailedBatchItemResult)[] | Record<string, unknown>[];
     let inputTokens = 0;
     let outputTokens = 0;
-    const maxOutputTokens = computeMaxOutputTokens(sentences.length, limits.max_output_tokens, detailed);
+    let exampleMeta: Record<string, unknown> | null = null;
+    const maxOutputTokens = part
+      ? Math.min(PART_MAX_OUTPUT_TOKENS[part], limits.max_output_tokens)
+      : computeMaxOutputTokens(sentences.length, limits.max_output_tokens, detailed);
     try {
-      const completion = await callOpenAI(sentences, model, maxOutputTokens, detailed);
-      results = completion.results;
-      inputTokens = completion.inputTokens;
-      outputTokens = completion.outputTokens;
+      if (part) {
+        const completion = await callOpenAIRaw(
+          buildPartSystemPrompt(part, { corePattern }),
+          JSON.stringify(sentences),
+          partSchema(part),
+          `analysis_${part}`,
+          model,
+          maxOutputTokens
+        );
+        inputTokens = completion.inputTokens;
+        outputTokens = completion.outputTokens;
+        results = [completion.result];
+      } else {
+        const completion = await callOpenAI(sentences, model, maxOutputTokens, detailed);
+        results = completion.results;
+        inputTokens = completion.inputTokens;
+        outputTokens = completion.outputTokens;
 
-      // "AI 응답이 잘못되면 해당 배치만 재시도": a count mismatch means the
-      // model didn't return one result per input sentence -- treat the
-      // whole chunk as failed rather than guessing at a partial mapping.
-      if (results.length !== sentences.length) {
-        throw new Error(`result_count_mismatch: expected ${sentences.length}, got ${results.length}`);
+        // "AI 응답이 잘못되면 해당 배치만 재시도": a count mismatch means the
+        // model didn't return one result per input sentence -- treat the
+        // whole chunk as failed rather than guessing at a partial mapping.
+        if (results.length !== sentences.length) {
+          throw new Error(`result_count_mismatch: expected ${sentences.length}, got ${results.length}`);
+        }
+      }
+
+      // Examples (full detailed or examples-only): failed / repeated / same-frame
+      // ones are dropped and the missing ones regenerated, at most
+      // EXAMPLE_MAX_TOP_UP_ROUNDS extra calls. A failed top-up keeps what passed.
+      if (detailed && (part === null || part === 'examples')) {
+        const item = results[0] as Record<string, unknown>;
+        const core = part ? corePattern : ((item.core_pattern as { pattern?: string } | null)?.pattern ?? null);
+        const collected = await collectDetailedExamples(item.example_sentences, sentences[0], async (need, kept) => {
+          const more = await callOpenAIRaw(
+            buildPartSystemPrompt('examples', { corePattern: core, keepExamples: kept, need }),
+            JSON.stringify(sentences),
+            partSchema('examples'),
+            'analysis_examples',
+            model,
+            PART_MAX_OUTPUT_TOKENS.examples
+          );
+          inputTokens += more.inputTokens;
+          outputTokens += more.outputTokens;
+          return (more.result as { example_sentences?: unknown }).example_sentences;
+        });
+        item.example_sentences = collected.examples;
+        exampleMeta = { kept: collected.examples.length, dropped: collected.dropped, top_up_rounds: collected.topUpRounds, insufficient: collected.insufficient };
+        if (part === 'examples' && collected.examples.length === 0) throw new Error('no_valid_examples');
       }
     } catch (err) {
       const message = String(err);
@@ -266,7 +324,7 @@ Deno.serve(async (req) => {
       console.error('[analyze-batch] openai_call_failed', err instanceof Error ? err.stack ?? err.message : err);
       await admin
         .from('ai_usage_log')
-        .update({ status: 'failed', rejection_reason: message })
+        .update({ status: 'failed', rejection_reason: message, input_tokens: inputTokens, output_tokens: outputTokens })
         .eq('id', usageLogId);
       return jsonResponse({ error: isTruncation ? 'output_truncated' : 'openai_call_failed', message, max_output_tokens: maxOutputTokens }, 502);
     }
@@ -294,6 +352,8 @@ Deno.serve(async (req) => {
       ok: true,
       results,
       prompt_version: detailed ? DETAILED_PROMPT_VERSION : null,
+      part,
+      examples: exampleMeta,
       usage: { input_tokens: inputTokens, output_tokens: outputTokens, max_output_tokens: maxOutputTokens },
     });
   } catch (err) {
@@ -400,4 +460,44 @@ async function callOpenAI(
     inputTokens: payload.usage?.prompt_tokens ?? 0,
     outputTokens: payload.usage?.completion_tokens ?? 0,
   };
+}
+
+/** One strict-JSON call for a re-analysis part or an example top-up. */
+async function callOpenAIRaw(
+  system: string,
+  user: string,
+  schema: unknown,
+  name: string,
+  model: string,
+  maxOutputTokens: number
+): Promise<{ result: Record<string, unknown>; inputTokens: number; outputTokens: number }> {
+  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxOutputTokens,
+      response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } },
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+    }),
+  });
+  if (!response.ok) {
+    const errorBody = await response.text().catch(() => '');
+    throw new Error(`openai_http_${response.status}: ${errorBody.slice(0, 500)}`);
+  }
+  const payload = await response.json();
+  const choice = payload.choices?.[0];
+  const content = choice?.message?.content;
+  if (!content) throw new Error('openai_empty_response');
+  if (choice?.finish_reason && choice.finish_reason !== 'stop') {
+    throw new Error(`output_truncated: finish_reason=${choice.finish_reason}, length=${content.length}`);
+  }
+  try {
+    return { result: JSON.parse(content), inputTokens: payload.usage?.prompt_tokens ?? 0, outputTokens: payload.usage?.completion_tokens ?? 0 };
+  } catch {
+    throw new Error(`output_truncated: invalid_json, length=${content.length}`);
+  }
 }

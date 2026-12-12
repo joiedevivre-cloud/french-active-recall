@@ -1,6 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import type { BatchItemResult, DetailedBatchItemResult } from '@/features/ai-batch/aiBatchClient';
 import { guardDetailedResult } from '@/features/ai-batch/detailedAnalysisGuard';
+import type { AnalysisPart } from '@/features/ai-batch/aiBatchClient';
+import { mergePartialAnalysis } from '../../../supabase/functions/_shared/prompts/partialAnalysis';
 
 // v2: added core_pattern (multi-word idiomatic/semi-auxiliary pattern
 // recognition, e.g. "se mettre à + infinitif") as the primary field --
@@ -122,6 +124,10 @@ export async function applyAnalysisResult(
   const exampleKo = guarded ? guarded.example_sentences[0]?.ko ?? result.example_translation_ko : result.example_translation_ko;
   if (!exampleFr) return;
 
+  await upsertRepresentativeExample(expressionId, exampleFr, exampleKo);
+}
+
+async function upsertRepresentativeExample(expressionId: string, exampleFr: string, exampleKo: string): Promise<void> {
   // No client-side idempotency key on expression_examples -- check-then-write
   // so re-running analysis for the same expression doesn't pile up examples.
   const { data: existing } = await supabase
@@ -141,4 +147,51 @@ export async function applyAnalysisResult(
       is_user_created: false,
     });
   }
+}
+
+/**
+ * 표현장 re-analysis of ONE part: replaces only that part of
+ * detailed_analysis (and grammar_note for the grammar part). Nothing about
+ * the row's identity or learning is touched -- id, review_states, stats,
+ * study_meta, is_favorite, meaning_ko, ai_analysis_status stay as they are.
+ * Returns false (and writes nothing) when the result has nothing usable.
+ */
+export async function applyPartialAnalysis(
+  expressionId: string,
+  part: AnalysisPart,
+  result: Record<string, unknown>,
+  promptVersion?: string
+): Promise<boolean> {
+  const { data: current, error } = await supabase
+    .from('expressions')
+    .select('expression_fr, corrected_fr, detailed_analysis')
+    .eq('id', expressionId)
+    .maybeSingle();
+  if (error || !current) return false;
+  const merged = mergePartialAnalysis(current.detailed_analysis as Record<string, unknown> | null, part, result);
+  if (!merged) return false;
+  // same guard as a full analysis (drops self-contradicting claims, repeated examples)
+  const guarded = guardDetailedResult({
+    vocabulary: [],
+    grammar_points: [],
+    example_sentences: [],
+    ...merged,
+    expression_fr: current.expression_fr,
+    corrected_fr: current.corrected_fr,
+  } as unknown as DetailedBatchItemResult) as unknown as Record<string, unknown>;
+  const detailed: Record<string, unknown> = { ...merged };
+  for (const k of ['vocabulary', 'grammar_points', 'example_sentences', 'key_word_uses']) if (k in merged) detailed[k] = guarded[k];
+  if (part === 'examples' && (detailed.example_sentences as unknown[]).length === 0) return false;
+
+  const update: Record<string, unknown> = { detailed_analysis: detailed, analyzed_at: new Date().toISOString() };
+  if (promptVersion) update.analysis_version = promptVersion;
+  if (part === 'grammar' && typeof result.grammar_note === 'string' && result.grammar_note.trim()) update.grammar_note = result.grammar_note;
+  const { error: updateError } = await supabase.from('expressions').update(update).eq('id', expressionId);
+  if (updateError) return false;
+
+  if (part === 'examples') {
+    const first = (detailed.example_sentences as { fr: string; ko: string }[])[0];
+    if (first?.fr) await upsertRepresentativeExample(expressionId, first.fr, first.ko ?? '');
+  }
+  return true;
 }

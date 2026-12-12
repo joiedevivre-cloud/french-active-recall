@@ -287,4 +287,46 @@ describe('migrations on Postgres (PGlite)', () => {
       expect(await q(`select to_regclass('public.word_lookup_cache')::text as t`)).toEqual([{ t: 'word_lookup_cache' }]);
     });
   });
+
+  describe('0026 example review: additive columns, owner-only rows, rollback', () => {
+    const k26 = '40000000-0000-4000-8000-000000000026';
+    const e26 = '50000000-0000-4000-8000-000000000026';
+    beforeAll(async () => {
+      await q(`insert into public.key_expressions (id, user_id, expression_fr) values ($1, $2, 's''accompagner de')`, [k26, A]);
+      await q(`insert into public.roleplay_examples (id, user_id, key_expression_id, text_fr, text_ko, listen_count) values ($1, $2, $3, 'Cette promotion s''accompagne de nouvelles responsabilités.', '번역', 4)`, [e26, A, k26]);
+    });
+
+    it('existing examples are untouched and start as "not reviewed"', async () => {
+      const [r] = await q<{ text_fr: string; listen_count: number; review_status: string | null; review: unknown; details: unknown }>(
+        `select text_fr, listen_count, review_status, review, details from public.roleplay_examples where id = $1`,
+        [e26]
+      );
+      expect(r).toMatchObject({ listen_count: 4, review_status: null, review: null, details: null });
+    });
+
+    it('review_status accepts the six statuses only', async () => {
+      for (const st of ['pass', 'revise', 'meaning_error', 'grammar_error', 'unnatural', 'uncertain']) {
+        expect(await fails(`update public.roleplay_examples set review_status = $2 where id = $1`, [e26, st]), st).toBeNull();
+      }
+      expect(await fails(`update public.roleplay_examples set review_status = 'native_verified' where id = $1`, [e26])).toMatch(/review_status_check/);
+    });
+
+    it('learners still only read their own rows', async () => {
+      expect(await as(A, () => q(`select id from public.roleplay_examples where id = $1`, [e26]))).toHaveLength(1);
+      expect(await as(B, () => q(`select id from public.roleplay_examples where id = $1`, [e26]))).toHaveLength(0);
+    });
+
+    it('rollback_0026.sql drops only the new columns (rows and listen counts stay), and 0026 applies again', async () => {
+      await q(`update public.roleplay_examples set review_status = 'pass', review = '{"status":"pass"}' where id = $1`, [e26]);
+      await db.exec(readFileSync(join(__dirname, '..', '..', 'docs', 'deploy', '2026-12-example-review', 'rollback_0026.sql'), 'utf8'));
+      const cols = await q(`select column_name from information_schema.columns where table_name = 'roleplay_examples' and column_name in ('review_status','review','reviewed_at','details')`);
+      expect(cols).toHaveLength(0);
+      const [r] = await q<{ text_fr: string; listen_count: number }>(`select text_fr, listen_count from public.roleplay_examples where id = $1`, [e26]);
+      expect(r.listen_count).toBe(4);
+      await runMigration('0026_example_review.sql');
+      await runMigration('0026_example_review.sql'); // idempotent
+      const again = await q(`select column_name from information_schema.columns where table_name = 'roleplay_examples' and column_name in ('review_status','review','reviewed_at','details')`);
+      expect(again).toHaveLength(4);
+    });
+  });
 });
