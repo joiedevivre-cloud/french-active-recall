@@ -66,7 +66,12 @@ function failedCheck(c: ExampleSelfCheck | null | undefined): boolean {
  * already used (same structure label, or same sentence with only the
  * subject / a noun swapped).
  */
-export function pickVariedExamples<T>(candidates: readonly T[], acc: ExampleAccessors<T>, opts: { avoidTexts?: readonly string[]; kept?: readonly T[] } = {}): T[] {
+export function pickVariedExamples<T>(
+  candidates: readonly T[],
+  acc: ExampleAccessors<T>,
+  /** frames:false = sharing a structure label is allowed (roleplay review-v2); only exact repeats and word swaps are dropped */
+  opts: { avoidTexts?: readonly string[]; kept?: readonly T[]; frames?: boolean } = {}
+): T[] {
   const kept = opts.kept ?? [];
   const seenText = new Set([...(opts.avoidTexts ?? []), ...kept.map(acc.text)].map(norm));
   const seenFrame = new Set(kept.map(acc.frame).map(norm).filter(Boolean));
@@ -75,7 +80,7 @@ export function pickVariedExamples<T>(candidates: readonly T[], acc: ExampleAcce
     const text = (acc.text(e) ?? '').trim();
     if (!text || seenText.has(norm(text))) continue;
     if (failedCheck(acc.check?.(e))) continue;
-    const frame = norm(acc.frame(e) ?? '');
+    const frame = opts.frames === false ? '' : norm(acc.frame(e) ?? '');
     if (frame && seenFrame.has(frame)) continue;
     if ([...kept, ...accepted].some((k) => sameSkeleton(acc.text(k), text))) continue;
     if ((opts.avoidTexts ?? []).some((t) => sameSkeleton(t, text))) continue; // stored examples too

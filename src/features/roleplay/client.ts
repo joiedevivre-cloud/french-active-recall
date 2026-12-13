@@ -99,7 +99,10 @@ export const roleplayApi = {
   examples: (keyExpressionId: string, opts: { level: string; topics: string[]; count: number; withContrast: boolean }) =>
     call<{ examples: ExampleRow[]; meta?: ExamplesMeta }>('examples', { keyExpressionId, ...opts }),
   reviewExamples: (keyExpressionId: string, exampleIds?: string[]) => call<{ examples: ExampleRow[]; skipped?: string }>('reviewExamples', { keyExpressionId, exampleIds }),
-  replaceExample: (exampleId: string) => call<{ replaced: boolean; example: ExampleRow; message?: string; meta?: { regenerations: number; rejected_summary: string } | null }>('replaceExample', { exampleId }),
+  /** makes a reviewed PROPOSAL; nothing changes until applyExampleProposal */
+  replaceExample: (exampleId: string) => call<{ proposed: boolean; example: ExampleRow; message?: string; meta?: { regenerations?: number; rejected_summary?: string; ai_calls: number; duration_ms: number } | null }>('replaceExample', { exampleId }),
+  applyExampleProposal: (exampleId: string) => call<{ example: ExampleRow }>('applyExampleProposal', { exampleId }),
+  discardExampleProposal: (exampleId: string) => call<{ example: ExampleRow }>('discardExampleProposal', { exampleId }),
   variants: (turnId: string, count = 4) => call<{ variants: ExampleRow[] }>('variants', { turnId, count }),
   feedback: (input: { answer: string; promptFr: string | null; expectedFr: string | null; userRole: string; situation: string; keyExpressions: string[]; correctionMode: string }) =>
     call<{ feedback: Feedback }>('feedback', input),
@@ -176,5 +179,9 @@ export interface ExamplesMeta {
   rejected_summary: string;
   contrast_dropped: number;
   topic_fit: { fits: boolean; reason_ko: string } | null;
-  profile: { construction?: string; confusables?: { expression_fr: string; meaning_ko: string; construction: string }[] } | null;
+  /** provenance of the shared usage profile used (never the learner's data) */
+  profile: { version: string | null; verification_status: string; built_now: boolean } | null;
+  truncation_retries?: number;
+  ai_calls?: number;
+  duration_ms?: number;
 }

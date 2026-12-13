@@ -143,46 +143,30 @@ export function verbatimCheck(sourceText: string, turns: AnalyzedTurnLike[]): bo
 /** CEFR levels an example may be rated at (each sentence on its own). */
 export const CEFR_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 
-export const EXAMPLES_PROMPT_VERSION = 'examples-v3';
+export const EXAMPLES_PROMPT_VERSION = 'examples-v4';
 
-/** Filled FIRST: the analysis every example must be consistent with. */
-export const EXPRESSION_PROFILE_SCHEMA = obj({
-  base_form: S('infinitive / canonical form, e.g. "s\'accompagner de"'),
-  part_of_speech: S('French term: locution verbale, verbe pronominal, conjonction de subordination...'),
-  verb_type: { type: 'string', enum: ['transitif direct', 'transitif indirect', 'intransitif', 'pronominal', 'non verbal'] },
-  construction: S('canonical construction in French terms, e.g. "s\'accompagner de + groupe nominal (GN)"'),
-  meanings_ko: arr(S('each real meaning in Korean, most frequent first')),
-  typical_subjects: arr(S('what kind of subject it really takes, e.g. "une décision, un changement (chose)"')),
-  typical_complements: arr(S()),
-  preposition_rule: S('required préposition and its use, or "aucune"'),
-  register_ko: S('구어/문어, 격식 차이 (Korean)'),
-  natural_contexts_ko: arr(S()),
-  unnatural_contexts_ko: arr(S('situations / meanings where it must NOT be used')),
-  confusables: arr(obj({ expression_fr: S(), meaning_ko: S(), construction: S() })),
-});
-
+/**
+ * v4: no profile in the output (the expression's usage profile is built
+ * once, separately, and passed in -- see _shared/usageProfile.ts), no
+ * self-check flags (the independent review does that), and every sentence
+ * names the sense it uses. French comes before Korean in each item so the
+ * translation is written from the finished French.
+ */
 export const EXAMPLES_SCHEMA = obj({
-  profile: EXPRESSION_PROFILE_SCHEMA,
   topic_fit: obj({
-    fits: { type: 'boolean', description: 'false when the chosen situations do not suit this expression' },
-    reason_ko: S('why not, and which context was used instead; empty when fits'),
+    fits: { type: 'boolean', description: 'false when the preferred situations do not suit this expression' },
+    reason_ko: S('why not, and which situations were used instead; empty when fits'),
   }),
   examples: arr(
     obj({
       text_fr: S(),
-      text_ko: S('faithful, natural Korean translation of THIS sentence'),
-      structure_fr: S('the grammatical frame of this sentence in French grammar terms only'),
+      sense_id: S('the profile sense this sentence uses (S1, S2...)'),
+      expression_span: S('the exact characters of text_fr that realize the key expression (as conjugated), copied verbatim'),
+      text_ko: S('faithful, natural Korean translation of THIS French sentence'),
+      structure_fr: S('the grammatical frame in French grammar terms only'),
       cefr_level: { type: 'string', enum: [...CEFR_LEVELS] },
       is_quebec: { type: 'boolean' },
-      topic: S(),
-      expression_span: S('the exact characters of text_fr that realize the key expression (as conjugated), copied verbatim'),
-      self_check: obj({
-        grammar_ok: { type: 'boolean' },
-        expression_used_correctly: { type: 'boolean' },
-        natural_ok: { type: 'boolean' },
-        translation_ok: { type: 'boolean' },
-        structure_unique: { type: 'boolean' },
-      }),
+      topic: S('the situation actually used'),
     })
   ),
   contrast: {
@@ -210,7 +194,7 @@ export const EXAMPLES_SCHEMA = obj({
 });
 
 export const EXAMPLES_SYSTEM_PROMPT =
-  'You are at once a native French linguist (Québec French and standard French), an FLE teacher, a CEFR assessor and a grammar and meaning proofreader. You write example sentences a Korean-speaking learner can memorize and say as is in real life in Québec. Grammar terms in French only. Output JSON only.';
+  'You are at once a native French linguist (Québec French and standard French), an FLE teacher and a CEFR assessor. You write example sentences a Korean-speaking learner can memorize and say as is in real life in Québec. Grammar terms in French only. Output JSON only.';
 
 export const CEFR_DESCRIPTORS: Record<string, string> = {
   A1: 'basic words, short simple sentences',
@@ -225,44 +209,42 @@ export function buildExamplesPrompt(input: {
   expressionFr: string;
   structure: string | null;
   sourceSentence: string | null;
+  /** the learner's gloss: tells which sense they are studying */
   meaningKo?: string | null;
   level: string;
   topics: string[];
   count: number;
   avoid: string[];
   withContrast: boolean;
-  /** regeneration: examples already accepted -- their frames must not be reused */
-  keptFrames?: string[];
-  /** regeneration: sentences the reviewer rejected, with the reason -- do not repeat those mistakes */
+  /** compact usage profile (profileBrief) -- the reference both generation and review follow */
+  profileText?: string | null;
+  /** regeneration: sentences the reviewer rejected, with the reason */
   rejected?: { text_fr: string; reason_ko: string }[];
+  /** @deprecated v3 option, ignored: frames are no longer forced to differ */
+  keptFrames?: string[];
 }): string {
   return [
-    `Generate ${input.count} NEW French example sentences that use the key expression. Target level: ${input.level} (${CEFR_DESCRIPTORS[input.level] ?? ''}).`,
-    `Key expression: "${input.expressionFr}"${input.structure ? ` (pattern: ${input.structure})` : ''}${input.meaningKo ? ` — meaning: ${input.meaningKo}` : ''}.`,
-    input.sourceSentence ? `It came from this textbook sentence (do NOT repeat it or paraphrase it closely): "${input.sourceSentence}".` : '',
-    input.topics.length ? `Preferred situations: ${input.topics.join(', ')}.` : 'Situations: real ones from hôpital, école, travail, banque, logement, magasin, vie quotidienne, voyage, famille, santé, services publics.',
+    `Write ${input.count} NEW French example sentences with the key expression "${input.expressionFr}"${input.structure ? ` (pattern: ${input.structure})` : ''}. Target level: ${input.level} (${CEFR_DESCRIPTORS[input.level] ?? ''}).`,
+    input.meaningKo ? `The learner studies it in the sense "${input.meaningKo}": use the matching sense for most sentences.` : '',
+    input.sourceSentence ? `It came from this textbook sentence (do not repeat or closely paraphrase it): "${input.sourceSentence}".` : '',
+    input.profileText
+      ? `USAGE PROFILE (reference data; follow it exactly):\n${input.profileText}`
+      : 'No usage profile is available: rely on standard usage and stay conservative.',
     '',
-    'STEP 1 — profile (fill it BEFORE writing any sentence): base form, part of speech, transitif / intransitif / pronominal, construction, every real meaning, the subjects and complements it really combines with, the préposition rule, register (spoken vs written), where it is natural, where it is NOT, and the look-alike expressions it must not be confused with.',
+    'Priorities, in this order: (1) the exact meaning and construction of a sense in the profile, (2) what a native speaker would really say, (3) grammar, (4) usable as is in a real situation, (5) the target level, (6) the preferred situations.',
+    '1. Each sentence uses ONE sense of the profile (sense_id), with that sense\'s construction, préposition and subject/complement conditions. Never produce anything listed in ERROR PATTERNS (an exception listed there is allowed). Never use a confusable expression\'s meaning.',
+    `2. Situations: ${input.topics.length ? `preferred: ${input.topics.join(', ')}.` : 'everyday life in Québec.'} Use a preferred situation only where natives really use this expression in it; otherwise pick one of the sense's natural contexts and say so in topic_fit. Never bend the meaning, invent an odd situation or add a forced detail to fit a topic.`,
+    '3. Naturalness: no calque from Korean or English, no stiff textbook sentence, no rare word, correct collocations and register. A sentence that is grammatical but that natives would not say is NOT acceptable.',
+    '4. Variety comes from different real situations and messages. Use a question, a negation, another tense or a subordinate clause only where natives naturally use the expression that way; never transform a sentence just to vary its grammar. Two sentences may share a structure if their situation and message differ; never reuse a situation with only a word swapped.',
+    '5. Level: reach the level through sentence complexity and common vocabulary; never change the expression\'s meaning or use for the level. cefr_level = your estimate (target ±1).',
+    '6. Write the French sentence first, for its own meaning; THEN translate it into Korean: keep who does / feels what, the direction of movement, tense and time reference, negation, condition, register; follow TRANSLATION NOTES. Never change the French to fit a translation.',
+    '7. Grammar terms anywhere in the output are French only; never Korean grammar terms, never both. structure_fr: the frame in French grammar terms. is_quebec=true only for a genuinely Québécois usage (then add "(퀘벡 구어)" in text_ko). expression_span: exact substring of text_fr realizing the key expression.',
+    input.avoid.length ? `8. Do not repeat, paraphrase or reuse the situation of these existing sentences: ${input.avoid.slice(0, 40).map((a) => `"${a}"`).join('; ')}.` : '',
+    input.rejected?.length ? `9. An independent reviewer REJECTED these sentences; do not repeat their problems: ${input.rejected.slice(0, 12).map((r) => `"${r.text_fr}" (${r.reason_ko || 'rejected'})`).join('; ')}.` : '',
     '',
-    'STEP 2 — sentences. Priorities, in this order: (1) exact meaning, (2) native naturalness, (3) grammar, (4) usable in a real situation, (5) the target level, (6) the chosen situation.',
-    '1. Meaning first: use the key expression ONLY in a meaning listed in the profile, with its construction and its typical subjects/complements. Never use a look-alike expression\'s meaning. Example: "s\'accompagner de" = something comes with something ("Cette promotion s\'accompagne de nouvelles responsabilités."); "Nous nous accompagnons de nos collations au travail" for "we bring our snacks" is WRONG -- that is "Nous apportons nos collations au travail" (accompagner qqn, être accompagné de qqn, aller avec qqn, apporter, emporter are different expressions).',
-    '2. Naturalness: something a native speaker really says in that situation, with correct collocations and register. No calque from Korean or English, no textbook-stiff or invented-sounding sentence, no rare word. A sentence that is grammatically possible but that natives hardly say is NOT acceptable.',
-    '3. Situation: never bend the meaning to fit the chosen situation. If the expression does not naturally occur in the chosen situations, set topic_fit.fits=false, say why in topic_fit.reason_ko (Korean) and use natural contexts instead.',
-    '4. Varied grammar: each example puts the key expression in a DIFFERENT grammatical frame, chosen among what is natural for THIS expression and level: affirmative / négative / interrogative; présent, passé composé, imparfait, futur, conditionnel, subjonctif after a trigger, impératif; subordonnée (quand, parce que, si, pour que), relative; pronoms COD / COI / en / y; real conversational turns. Never force a form that is unnatural for the expression. Changing only the subject, a noun, a place or an adjective is NOT a new frame.',
-    '5. Level: fit the target level through structure and common vocabulary; never add hard words just to raise the level. cefr_level is your estimate for EACH sentence (target ±1).',
-    '6. structure_fr names the frame in French grammar terms only (e.g. "passé composé + négation ne… jamais", "si + imparfait, conditionnel présent"); all different.',
-    '7. text_ko: faithful (tense, negation, modality, who does what, nuance) and natural Korean, translation only.',
-    '8. Grammar terms anywhere in the output are French only; never Korean grammar terms, never both.',
-    '9. is_quebec=true only for a genuinely Québécois usage (and add "(퀘벡 구어)" in text_ko). expression_span = the exact substring of text_fr realizing the key expression.',
-    input.avoid.length ? `10. Do not duplicate or closely paraphrase any existing example: ${input.avoid.slice(0, 40).map((a) => `"${a}"`).join('; ')}.` : '',
-    input.keptFrames?.length ? `11. Already accepted frames -- use a frame NOT in this list: ${input.keptFrames.map((f) => `"${f}"`).join('; ')}.` : '',
-    input.rejected?.length
-      ? `12. An independent reviewer REJECTED these sentences; do not repeat the problems: ${input.rejected.slice(0, 12).map((r) => `"${r.text_fr}" (${r.reason_ko || 'rejected'})`).join('; ')}.`
-      : '',
-    '',
-    'SELF-CHECK BEFORE OUTPUT: for each sentence verify (a) grammar incl. agreement, élision, pronoun position and mood after its trigger, (b) the key expression keeps its real meaning and construction, (c) a native speaker would really say it, (d) text_ko is faithful, (e) its frame differs from every other sentence. Rewrite any sentence that fails; mark a flag false only if you could not fix it. An independent reviewer will check every sentence afterwards.',
+    'An independent reviewer will check every sentence against the same profile. No explanations in the output.',
     input.withContrast
-      ? 'contrast: a comparison card of 3–5 expressions a learner REALLY confuses with this one (look-alike form or close meaning), the key expression included. For each: expression_fr, meaning_ko, structure_fr, usage_ko, a natural example (example_fr / example_ko), difference_ko, common_error_ko (the typical wrong form), register_ko (formel vs courant), variety (standard / quebec / both). null if there is no real confusion.'
+      ? 'contrast: a comparison card of 3–5 expressions a learner REALLY confuses with this one (use CONFUSABLES), the key expression included. For each: expression_fr, meaning_ko, structure_fr, usage_ko, a natural example (example_fr / example_ko), difference_ko, common_error_ko (the typical wrong form), register_ko (formel vs courant), variety (standard / quebec / both). null if there is no real confusion.'
       : 'contrast: null.',
   ]
     .filter((l) => l !== null && l !== undefined)

@@ -329,4 +329,85 @@ describe('migrations on Postgres (PGlite)', () => {
       expect(again).toHaveLength(4);
     });
   });
+
+  describe('0027 review protection, usage metrics', () => {
+    const k27 = '40000000-0000-4000-8000-000000000027';
+    const e27 = '50000000-0000-4000-8000-000000000027';
+    beforeAll(async () => {
+      await q(`insert into public.key_expressions (id, user_id, expression_fr) values ($1, $2, 'tenir à')`, [k27, A]);
+      // written by the server (superuser here = service role): review kept
+      await q(
+        `insert into public.roleplay_examples (id, user_id, key_expression_id, text_fr, text_ko, listen_count, review_status, review, reviewed_at) values ($1, $2, $3, 'Je tiens à te remercier.', '고맙다고 꼭 말하고 싶어.', 3, 'pass', '{"status":"pass"}', now())`,
+        [e27, A, k27]
+      );
+    });
+
+    it('the server can write review results', async () => {
+      const [r] = await q<{ review_status: string }>(`select review_status from public.roleplay_examples where id = $1`, [e27]);
+      expect(r.review_status).toBe('pass');
+    });
+
+    it('a learner cannot change review results through the API (silently kept)', async () => {
+      await as(A, () => q(`update public.roleplay_examples set review_status = 'grammar_error', review = '{"status":"x"}' where id = $1`, [e27]));
+      const [r] = await q<{ review_status: string; review: { status: string } }>(`select review_status, review from public.roleplay_examples where id = $1`, [e27]);
+      expect(r.review_status).toBe('pass');
+      expect(r.review.status).toBe('pass');
+    });
+
+    it('a learner inserting an example cannot mark it reviewed', async () => {
+      const id = '50000000-0000-4000-8000-000000000028';
+      await as(A, () => q(`insert into public.roleplay_examples (id, user_id, key_expression_id, text_fr, review_status, review) values ($1, $2, $3, 'Fake.', 'pass', '{}')`, [id, A, k27]));
+      const [r] = await q<{ review_status: string | null; review: unknown }>(`select review_status, review from public.roleplay_examples where id = $1`, [id]);
+      expect(r).toEqual({ review_status: null, review: null });
+    });
+
+    it('a learner editing the sentence sends it back to 검수 전; listening count kept', async () => {
+      await as(A, () => q(`update public.roleplay_examples set text_fr = 'Je tiens vraiment à te remercier.' where id = $1`, [e27]));
+      const [r] = await q<{ review_status: string | null; reviewed_at: string | null; listen_count: number }>(`select review_status, reviewed_at, listen_count from public.roleplay_examples where id = $1`, [e27]);
+      expect(r).toEqual({ review_status: null, reviewed_at: null, listen_count: 3 });
+    });
+
+    it('usage metric columns exist; no per-learner profile column (the cache is shared, 0028)', async () => {
+      expect(await q(`select column_name from information_schema.columns where table_name = 'key_expressions' and column_name like 'usage_profile%'`)).toHaveLength(0);
+      expect(await fails(`insert into public.ai_usage_log (user_id, feature, model, status, call_count, duration_ms, action) values ($1, 'conversation', 'm', 'completed', 2, 15000, 'examples')`, [A])).toBeNull();
+    });
+
+    it('rollback_0027.sql removes only what 0027 added, and 0027 applies again', async () => {
+      await db.exec(readFileSync(join(__dirname, '..', '..', 'docs', 'deploy', '2026-12-example-review-2', 'rollback_0027.sql'), 'utf8'));
+      expect(await q(`select tgname from pg_trigger where tgname = 'trg_roleplay_examples_protect_review'`)).toHaveLength(0);
+      expect(await q(`select column_name from information_schema.columns where table_name = 'ai_usage_log' and column_name = 'call_count'`)).toHaveLength(0);
+      expect((await q(`select id from public.roleplay_examples where id = $1`, [e27])).length).toBe(1);
+      await runMigration('0027_example_review_protect.sql');
+      await runMigration('0027_example_review_protect.sql');
+      expect(await q(`select tgname from pg_trigger where tgname = 'trg_roleplay_examples_protect_review'`)).toHaveLength(1);
+    });
+  });
+
+  describe('0028 shared usage profiles', () => {
+    const prof = `'{"base_form":"tenir à","senses":[]}'::jsonb`;
+    it('the server writes a profile; provenance is required and honest', async () => {
+      expect(await fails(`insert into public.expression_usage_profiles (cache_key, profile_version, expression_fr, profile, verification_status, model, check_model, prompt_version) values ('tenir à', 'usage-v2', 'tenir à', ${prof}, 'ai_cross_checked', 'm1', 'm2', 'p')`)).toBeNull();
+      // same key + version twice: rejected (one profile per expression and version)
+      expect(await fails(`insert into public.expression_usage_profiles (cache_key, profile_version, expression_fr, profile, model, prompt_version) values ('tenir à', 'usage-v2', 'tenir à', ${prof}, 'm1', 'p')`)).not.toBeNull();
+      // "source_verified" without any source is refused
+      expect(await fails(`insert into public.expression_usage_profiles (cache_key, profile_version, expression_fr, profile, verification_status, model, prompt_version) values ('x', 'usage-v2', 'x', ${prof}, 'source_verified', 'm1', 'p')`)).not.toBeNull();
+      expect(await fails(`insert into public.expression_usage_profiles (cache_key, profile_version, expression_fr, profile, verification_status, model, prompt_version) values ('x', 'usage-v2', 'x', ${prof}, 'verified_by_magic', 'm1', 'p')`)).not.toBeNull();
+    });
+
+    it('learners can neither read nor write the shared cache', async () => {
+      expect(await as(A, () => fails(`select * from public.expression_usage_profiles`))).not.toBeNull();
+      expect(await as(A, () => fails(`insert into public.expression_usage_profiles (cache_key, profile_version, expression_fr, profile, model, prompt_version) values ('y', 'usage-v2', 'y', ${prof}, 'm', 'p')`))).not.toBeNull();
+      expect(await as(A, () => fails(`update public.expression_usage_profiles set verification_status = 'source_verified'`))).not.toBeNull();
+    });
+
+    it('rollback_0028.sql drops only the cache; 0028 applies again (idempotent)', async () => {
+      const before = await q(`select count(*)::int as n from public.roleplay_examples`);
+      await db.exec(readFileSync(join(__dirname, '..', '..', 'docs', 'deploy', '2026-12-example-review-2', 'rollback_0028.sql'), 'utf8'));
+      expect(await q(`select 1 from information_schema.tables where table_name = 'expression_usage_profiles'`)).toHaveLength(0);
+      expect(await q(`select count(*)::int as n from public.roleplay_examples`)).toEqual(before);
+      await runMigration('0028_expression_usage_profiles.sql');
+      await runMigration('0028_expression_usage_profiles.sql');
+      expect(await q(`select 1 from information_schema.tables where table_name = 'expression_usage_profiles'`)).toHaveLength(1);
+    });
+  });
 });

@@ -93,7 +93,17 @@ export function ExamplesBlock({ expr, examples, tts, showKo, showFr, canGenerate
     const r = await roleplayApi.replaceExample(id);
     setBusy(null);
     if (!r.ok) return setErr(describeRoleplayError(r.error));
-    setNotice(r.data.replaced ? '검수를 통과한 문장으로 바꿨습니다 (듣기 기록은 그대로).' : r.data.message ?? '기존 문장을 그대로 두었습니다.');
+    setNotice(r.data.proposed ? '검수를 통과한 교체 문장을 만들었습니다. 아래에서 비교한 뒤 적용 여부를 선택하세요 (아직 바뀌지 않았습니다).' : r.data.message ?? '기존 문장을 그대로 두었습니다.');
+    void invalidate('rp-examples');
+  }
+
+  async function decide(id: string, apply: boolean) {
+    setBusy(`decide:${id}`);
+    setErr(null);
+    const r = apply ? await roleplayApi.applyExampleProposal(id) : await roleplayApi.discardExampleProposal(id);
+    setBusy(null);
+    if (!r.ok) return setErr(describeRoleplayError(r.error));
+    setNotice(apply ? '제안 문장으로 교체했습니다 (듣기 기록은 그대로).' : '제안을 취소하고 기존 문장을 유지했습니다.');
     void invalidate('rp-examples');
   }
 
@@ -133,12 +143,40 @@ export function ExamplesBlock({ expr, examples, tts, showKo, showFr, canGenerate
                 {e.structure && <span className="block font-mono text-[10px] text-indigo-500">{e.structure}</span>}
               </span>
               {e.source_type === 'ai' && <ReviewDetails e={e} showKo={showKo} />}
+              {e.review?.proposal && (
+                <span data-testid="proposal" className="mt-1 block rounded border border-indigo-200 bg-indigo-50 p-1.5 text-[11px] dark:border-indigo-800 dark:bg-indigo-950/40">
+                  <span className="block font-semibold text-indigo-700 dark:text-indigo-300">교체 제안 (검수 통과 · 아직 적용 안 됨)</span>
+                  <span className="mt-1 grid gap-1 sm:grid-cols-2">
+                    <span className="block rounded bg-white p-1 dark:bg-slate-900">
+                      <span className="block text-[10px] text-slate-500">현재 문장</span>
+                      {e.text_fr}
+                      {showKo && e.text_ko && <span className="block text-slate-500">{e.text_ko}</span>}
+                    </span>
+                    <span className="block rounded bg-white p-1 dark:bg-slate-900">
+                      <span className="block text-[10px] text-emerald-700">제안 문장</span>
+                      {e.review.proposal.text_fr}
+                      {showKo && <span className="block text-slate-500">{e.review.proposal.text_ko}</span>}
+                    </span>
+                  </span>
+                  {e.review.reason_ko && <span className="mt-1 block text-slate-600 dark:text-slate-300">교체 이유: {e.review.reason_ko}</span>}
+                  {canGenerate && (
+                    <span className="mt-1 flex gap-1">
+                      <button type="button" disabled={!!busy} onClick={() => void decide(e.id, true)} className="rounded bg-indigo-600 px-2 py-0.5 text-white disabled:opacity-40">
+                        이 문장으로 교체
+                      </button>
+                      <button type="button" disabled={!!busy} onClick={() => void decide(e.id, false)} className="rounded border border-slate-300 px-2 py-0.5 disabled:opacity-40 dark:border-slate-600">
+                        취소 (기존 유지)
+                      </button>
+                    </span>
+                  )}
+                </span>
+              )}
               {canGenerate && e.source_type === 'ai' && (
                 <span className="mt-1 flex flex-wrap gap-1">
                   <button type="button" disabled={!!busy} onClick={() => void review([e.id])} className="rounded border border-slate-300 px-1.5 text-[10px] text-slate-600 disabled:opacity-40 dark:border-slate-600 dark:text-slate-300">
                     {busy === `review:${e.id}` ? '검수 중…' : '재검수'}
                   </button>
-                  {e.review_status && e.review_status !== 'pass' && (
+                  {e.review_status && e.review_status !== 'pass' && !e.review?.proposal && (
                     <button type="button" disabled={!!busy} onClick={() => void replace(e.id)} className="rounded border border-red-300 px-1.5 text-[10px] text-red-600 disabled:opacity-40">
                       {busy === `replace:${e.id}` ? '다시 생성 중…' : '잘못된 예문 다시 생성'}
                     </button>
@@ -241,9 +279,15 @@ function ReviewDetails({ e, showKo }: { e: ExampleRow; showKo: boolean }) {
               {SCORE_KO[k] ?? k} {v}
             </span>
           ))}
+          {r.checks && (
+            <span data-testid="review-checks">
+              문법 {r.checks.grammar === 'ok' ? '✓' : '✗'} · 용법 {r.checks.usage === 'ok' ? '✓' : '✗'} · 자연스러움 {r.checks.naturalness}/5 · 번역 {r.checks.ko_match === 'ok' ? '✓' : r.ko_fixed ? '수정됨' : '✗'}
+              {r.checks.normative === 'nonstandard' ? ' · 규범상 비권장' : ''}
+            </span>
+          )}
           {r.cefr_estimate && <span>추정 {r.cefr_estimate}</span>}
         </p>
-        <p className="text-[10px] text-slate-400">AI({r.model}) 내부 평가 점수입니다. 원어민 검증이나 사전 대조를 거친 결과가 아닙니다.</p>
+        <p className="text-[10px] text-slate-400">AI({r.model}) 내부 평가입니다{r.profile_status === 'ai_cross_checked' ? ' (기준 용법 데이터: AI 교차 검증)' : ''}. 원어민 검증이나 사전 대조를 거친 결과가 아닙니다.</p>
       </div>
     </details>
   );
@@ -292,6 +336,8 @@ function GenerationNotice({ meta }: { meta: ExamplesMeta }) {
         {meta.regenerations > 0 && ` · 재생성 ${meta.regenerations}회`}
         {meta.rejected > 0 && ` · 제외 ${meta.rejected}개 (${meta.rejected_summary})`}
         {meta.contrast_dropped > 0 && ` · 비교 카드 문장 ${meta.contrast_dropped}개 제외`}
+        {meta.ai_calls != null && ` · AI 호출 ${meta.ai_calls}회`}
+        {meta.duration_ms != null && `, ${(meta.duration_ms / 1000).toFixed(1)}초`}
       </p>
       {meta.shortfall > 0 && (
         <p className="text-amber-700 dark:text-amber-300">

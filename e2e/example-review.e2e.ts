@@ -102,28 +102,53 @@ test('전체 AI 예문 검수 / 재검수 update the status only (text, listenin
   expect(bad.listen_count).toBe(5);
 });
 
-test('잘못된 예문 다시 생성 replaces the sentence in the same row and shows what it replaced', async ({ page, db }) => {
+test('잘못된 예문 다시 생성 shows a proposal first; the sentence changes only after 교체, and 취소 keeps it', async ({ page, db }) => {
   seedReviewed(db);
+  const proposal = { text_fr: 'Je vois flou de loin sans mes lunettes.', text_ko: '안경이 없으면 멀리 있는 게 흐릿하게 보여요.', source: 'reviewer_correction', review: review('pass') };
   db.handlers.replaceExample = (body) => {
     const r = db.table('roleplay_examples').find((x) => x.id === body.exampleId)!;
-    Object.assign(r, {
-      text_fr: 'Je vois flou de loin sans mes lunettes.',
-      text_ko: '안경이 없으면 멀리 있는 게 흐릿하게 보여요.',
-      review_status: 'pass',
-      review: review('pass', { previous: { text_fr: 'Nous voyons flou de loin nos collations au travail.', text_ko: '…', reason_ko: '시력 증상이라 COD 불가', status: 'meaning_error' } }),
-    });
-    return { replaced: true, example: r, meta: null };
+    r.review = { ...(r.review as object), proposal };
+    return { proposed: true, example: r, meta: { ai_calls: 1, duration_ms: 1200 } };
+  };
+  db.handlers.applyExampleProposal = (body) => {
+    const r = db.table('roleplay_examples').find((x) => x.id === body.exampleId)! as Record<string, any>;
+    const old = { text_fr: r.text_fr, text_ko: r.text_ko, reason_ko: r.review.reason_ko, status: r.review_status };
+    Object.assign(r, { text_fr: proposal.text_fr, text_ko: proposal.text_ko, review_status: 'pass', review: { ...proposal.review, previous: old } });
+    return { example: r };
+  };
+  db.handlers.discardExampleProposal = (body) => {
+    const r = db.table('roleplay_examples').find((x) => x.id === body.exampleId)! as Record<string, any>;
+    const { proposal: _p, ...rest } = r.review;
+    r.review = rest;
+    return { example: r };
   };
   await page.reload();
   await page.getByRole('button', { name: '자세히 ▾' }).first().click();
-  await page.getByTestId('example-item').nth(1).getByRole('button', { name: '잘못된 예문 다시 생성' }).click();
-  await expect(page.getByTestId('examples-notice')).toContainText('검수를 통과한 문장으로 바꿨습니다');
-  const item = page.getByTestId('example-item').nth(1);
-  await expect(item.getByTestId('review-badge')).toHaveText('검수 통과');
-  await item.getByText('AI 검수 내용').click();
-  await expect(item.getByTestId('review-previous')).toContainText('Nous voyons flou de loin nos collations au travail.');
-  await expect(item.getByTestId('review-previous')).toContainText('의미 오류');
+  const item = () => page.getByTestId('example-item').nth(1);
+
+  // propose -> nothing changed yet, comparison shown
+  await item().getByRole('button', { name: '잘못된 예문 다시 생성' }).click();
+  await expect(page.getByTestId('examples-notice')).toContainText('아직 바뀌지 않았습니다');
+  await expect(item().getByTestId('proposal')).toContainText('현재 문장');
+  await expect(item().getByTestId('proposal')).toContainText('Je vois flou de loin sans mes lunettes.');
+  await expect(item().getByTestId('proposal')).toContainText('교체 이유:');
+  expect(db.table('roleplay_examples').find((r) => r.id === 'ex-bad')!.text_fr).toBe('Nous voyons flou de loin nos collations au travail.');
+
+  // 취소 keeps the sentence
+  await item().getByRole('button', { name: '취소 (기존 유지)' }).click();
+  await expect(page.getByTestId('examples-notice')).toContainText('기존 문장을 유지했습니다');
+  await expect(item().getByTestId('proposal')).toHaveCount(0);
+  expect(db.table('roleplay_examples').find((r) => r.id === 'ex-bad')!.text_fr).toBe('Nous voyons flou de loin nos collations au travail.');
+
+  // propose again -> 교체
+  await item().getByRole('button', { name: '잘못된 예문 다시 생성' }).click();
+  await item().getByRole('button', { name: '이 문장으로 교체' }).click();
+  await expect(page.getByTestId('examples-notice')).toContainText('제안 문장으로 교체했습니다');
+  await expect(item().getByTestId('review-badge')).toHaveText('검수 통과');
+  await item().getByText('AI 검수 내용').click();
+  await expect(item().getByTestId('review-previous')).toContainText('Nous voyons flou de loin nos collations au travail.');
   const row = db.table('roleplay_examples').find((r) => r.id === 'ex-bad')!;
+  expect(row.text_fr).toBe('Je vois flou de loin sans mes lunettes.');
   expect(row.listen_count).toBe(5);
   expect(db.table('roleplay_examples')).toHaveLength(3);
 });
@@ -150,13 +175,13 @@ test('generation reports kept / regenerated / shortfall and topic fit; compariso
     db.seed('roleplay_examples', rows);
     return {
       examples: db.table('roleplay_examples').slice(-rows.length),
-      meta: { requested: 5, kept: 1, shortfall: 4, regenerations: 3, rejected: 6, rejected_summary: '의미 오류 2, 부자연스러운 표현 4', contrast_dropped: 1, topic_fit: { fits: false, reason_ko: '금융 상황에서는 시력 표현이 자연스럽지 않아 병원 상황으로 바꿨습니다.' }, profile: null },
+      meta: { requested: 5, kept: 1, shortfall: 4, regenerations: 3, rejected: 6, rejected_summary: '의미 오류 2, 부자연스러운 표현 4', contrast_dropped: 1, ai_calls: 8, duration_ms: 61234, topic_fit: { fits: false, reason_ko: '금융 상황에서는 시력 표현이 자연스럽지 않아 병원 상황으로 바꿨습니다.' }, profile: null },
     };
   };
   await page.getByLabel('난이도').first().selectOption('B2');
   await page.getByRole('button', { name: '비교 카드 포함 생성' }).first().click();
   const notice = page.getByTestId('generation-notice');
-  await expect(notice).toContainText('검수 통과 1/5개 저장 · 재생성 3회 · 제외 6개 (의미 오류 2, 부자연스러운 표현 4) · 비교 카드 문장 1개 제외');
+  await expect(notice).toContainText('검수 통과 1/5개 저장 · 재생성 3회 · 제외 6개 (의미 오류 2, 부자연스러운 표현 4) · 비교 카드 문장 1개 제외 · AI 호출 8회, 61.2초');
   await expect(notice).toContainText('4개가 부족합니다');
   await expect(notice).toContainText('금융 상황에서는');
   const card = page.getByTestId('contrast-card');

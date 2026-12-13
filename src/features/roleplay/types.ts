@@ -146,7 +146,21 @@ export type ExampleReviewStatus = 'pass' | 'revise' | 'meaning_error' | 'grammar
 
 export interface ExampleReview {
   status: ExampleReviewStatus;
-  scores: Record<'grammar' | 'meaning' | 'naturalness' | 'collocation' | 'realism' | 'translation' | 'usage' | 'cefr', number>;
+  /** review-v1 rows: 0-100 scores */
+  scores?: Record<'grammar' | 'meaning' | 'naturalness' | 'collocation' | 'realism' | 'translation' | 'usage' | 'cefr', number>;
+  /** review-v2 rows: categorical checks (naturalness 1-5) */
+  checks?: {
+    grammar: 'ok' | 'error';
+    usage: 'ok' | 'wrong_sense' | 'wrong_construction';
+    naturalness: number;
+    collocation: 'ok' | 'odd';
+    normative: 'standard' | 'nonstandard';
+    ko_match: 'ok' | 'minor' | 'wrong';
+  };
+  sense_id?: string;
+  pattern_hits?: string[];
+  profile_version?: string | null;
+  profile_status?: string | null;
   reason_ko: string;
   corrected_fr: string;
   corrected_ko: string;
@@ -157,10 +171,14 @@ export interface ExampleReview {
   version: string;
   ko_fixed?: boolean;
   previous?: { text_fr: string; text_ko: string | null; reason_ko?: string; status?: ExampleReviewStatus | null };
+  /** a reviewed replacement waiting for the learner's confirmation */
+  proposal?: { text_fr: string; text_ko: string; structure_fr?: string; cefr_level?: string; source?: 'reviewer_correction' | 'regenerated'; review?: Omit<ExampleReview, 'proposal' | 'previous'> };
 }
 
 export interface ExampleDetails {
   expression_span?: string;
+  /** usage-profile sense the sentence uses (review-v2) */
+  sense_id?: string | null;
   expression_fr?: string;
   meaning_ko?: string;
   common_error_ko?: string;

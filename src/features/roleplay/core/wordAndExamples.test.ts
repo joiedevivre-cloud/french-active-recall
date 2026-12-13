@@ -38,13 +38,13 @@ describe('word lookup', () => {
 describe('application examples prompt', () => {
   const prompt = buildExamplesPrompt({ expressionFr: 'avoir tendance à', structure: 'avoir tendance à + infinitif', sourceSentence: "J'ai tendance à plisser les yeux.", level: 'B1', topics: [], count: 5, avoid: ['Il a tendance à oublier.'], withContrast: false });
 
-  it('contains the naturalness, variety, translation, per-sentence CEFR and self-check rules', () => {
+  it('contains the naturalness, natural-variety, translation, per-sentence CEFR and French-terms rules', () => {
     expect(prompt).toMatch(/Naturalness/);
-    expect(prompt).toMatch(/DIFFERENT grammatical frame/);
-    expect(prompt).toMatch(/Changing only the subject, a noun, a place or an adjective is NOT a new frame/);
-    expect(prompt).toMatch(/text_ko: faithful/);
-    expect(prompt).toMatch(/estimate for EACH sentence/);
-    expect(prompt).toMatch(/SELF-CHECK BEFORE OUTPUT/);
+    expect(prompt).toMatch(/Variety comes from different real situations and messages/);
+    expect(prompt).toMatch(/never reuse a situation with only a word swapped/);
+    expect(prompt).toMatch(/THEN translate it into Korean/);
+    expect(prompt).toMatch(/cefr_level = your estimate/);
+    expect(prompt).toMatch(/independent reviewer will check every sentence/);
     expect(prompt).toMatch(/French only/);
     expect(prompt).toMatch(/never Korean grammar terms, never both/);
     expect(prompt).toContain('"Il a tendance à oublier."');
