@@ -410,4 +410,57 @@ describe('migrations on Postgres (PGlite)', () => {
       expect(await q(`select 1 from information_schema.tables where table_name = 'expression_usage_profiles'`)).toHaveLength(1);
     });
   });
+  describe('0029 shadowing: owner-only materials and segments, real timings only, caps, rollback', () => {
+    const m29 = '60000000-0000-4000-8000-000000000029';
+    const s29 = '61000000-0000-4000-8000-000000000029';
+    const c29 = '62000000-0000-4000-8000-000000000029';
+    const ins = (id: string, user: string) =>
+      `insert into public.shadowing_materials (id, user_id, title, media_kind, file_name, file_size, fingerprint) values ('${id}', '${user}', 'Le lait', 'video', 'lait.mp4', 1000, 'fp')`;
+
+    it('a learner creates a material, sentences and chunks; another learner sees nothing', async () => {
+      expect(await as(A, () => fails(ins(m29, A)))).toBeNull();
+      expect(await as(A, () => fails(`insert into public.shadowing_segments (id, material_id, user_id, kind, position, start_sec, end_sec, timing_source, text_fr, text_fr_original) values ('${s29}', '${m29}', '${A}', 'sentence', 0, 1.2, 4.8, 'stt', 'On est donc pas mal mieux', 'On est donc pas mal mieux')`))).toBeNull();
+      expect(await as(A, () => fails(`insert into public.shadowing_segments (id, material_id, user_id, parent_id, kind, position, text_fr) values ('${c29}', '${m29}', '${A}', '${s29}', 'chunk', 0, 'On est donc')`))).toBeNull();
+      expect(await as(B, () => q(`select id from public.shadowing_segments where material_id = $1`, [m29]))).toHaveLength(0);
+      expect(await as(B, () => q(`select id from public.shadowing_materials where id = $1`, [m29]))).toHaveLength(0);
+      // B cannot attach a segment to A's material, even with B as owner of the row
+      expect(await as(B, () => fails(`insert into public.shadowing_segments (id, material_id, user_id, kind, position, text_fr) values (gen_random_uuid(), '${m29}', '${B}', 'sentence', 1, 'x')`))).toMatch(/not_owned|row-level/);
+      expect(await as(B, () => fails(`insert into public.shadowing_materials (id, user_id, title, media_kind, file_name, file_size, fingerprint) values (gen_random_uuid(), '${A}', 't', 'audio', 'a.mp3', 1, 'f')`))).toMatch(/row-level/);
+      const upd = await as(B, () => q(`update public.shadowing_segments set listen_count = 99 where id = $1 returning id`, [s29]));
+      expect(upd).toHaveLength(0);
+    });
+
+    it('timings: end after start, chunk needs a parent, sentence has none', async () => {
+      expect(await fails(`update public.shadowing_segments set end_sec = 1.0 where id = $1`, [s29])).toMatch(/shadowing_segments_times/);
+      expect(await fails(`insert into public.shadowing_segments (id, material_id, user_id, kind, position, text_fr) values (gen_random_uuid(), '${m29}', '${A}', 'chunk', 5, 'x')`)).toMatch(/chunk_parent/);
+      expect(await fails(`update public.shadowing_segments set timing_source = 'estimated' where id = $1`, [s29])).toMatch(/timing_source_check/);
+    });
+
+    it('caps have defaults; usage is booked by the server function only', async () => {
+      // the 0025 test above re-applies 0025 (narrower feature list) after 0029: restore the latest state
+      await runMigration('0029_shadowing.sql');
+      const [l] = await q<{ daily_shadowing_stt_seconds: number; daily_shadowing_ai_calls: number }>(`select daily_shadowing_stt_seconds, daily_shadowing_ai_calls from public.ai_rate_limits where user_id = $1`, [A]);
+      expect(l).toEqual({ daily_shadowing_stt_seconds: 3600, daily_shadowing_ai_calls: 100 });
+      await q(`select public.increment_shadowing_usage($1, 120, 0, 0.012)`, [A]);
+      await q(`select public.increment_shadowing_usage($1, 0, 1, 0.001)`, [A]);
+      const [u] = await q<{ shadowing_stt_seconds: number; shadowing_ai_calls: number }>(`select shadowing_stt_seconds, shadowing_ai_calls from public.ai_daily_usage where user_id = $1 and usage_date = current_date`, [A]);
+      expect(u).toEqual({ shadowing_stt_seconds: 120, shadowing_ai_calls: 1 });
+      expect(await as(A, () => fails(`select public.increment_shadowing_usage('${A}', 0, -50, 0)`))).not.toBeNull();
+      expect(await fails(`insert into public.ai_usage_log (user_id, feature, model, status) values ($1, 'shadowing', 'whisper-1', 'completed')`, [A])).toBeNull();
+    });
+
+    it('deleting a material removes its segments; rollback_0029 removes only shadowing; 0029 applies again', async () => {
+      const before = await q(`select count(*)::int as n from public.roleplay_examples`);
+      await db.exec(readFileSync(join(__dirname, '..', '..', 'docs', 'deploy', '2026-12-shadowing', 'rollback_0029.sql'), 'utf8'));
+      expect(await q(`select 1 from information_schema.tables where table_name like 'shadowing_%'`)).toHaveLength(0);
+      expect(await q(`select column_name from information_schema.columns where table_name = 'ai_daily_usage' and column_name like 'shadowing_%'`)).toHaveLength(0);
+      expect(await q(`select count(*)::int as n from public.roleplay_examples`)).toEqual(before);
+      await runMigration('0029_shadowing.sql');
+      await runMigration('0029_shadowing.sql');
+      expect(await as(A, () => fails(ins(m29, A)))).toBeNull();
+      await q(`insert into public.shadowing_segments (id, material_id, user_id, kind, position, text_fr) values ($1, $2, $3, 'sentence', 0, 'x')`, [s29, m29, A]);
+      await as(A, () => q(`delete from public.shadowing_materials where id = $1`, [m29]));
+      expect(await q(`select id from public.shadowing_segments where id = $1`, [s29])).toHaveLength(0);
+    });
+  });
 });

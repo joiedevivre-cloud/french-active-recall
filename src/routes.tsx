@@ -36,6 +36,8 @@ import RoleplayPage from '@/features/roleplay/pages/RoleplayPage';
 import PromptPage from '@/features/roleplay/pages/PromptPage';
 import ErrorsPage from '@/features/roleplay/pages/ErrorsPage';
 import ProgressPage from '@/features/roleplay/pages/ProgressPage';
+import ShadowingHomePage from '@/features/shadowing/ShadowingHomePage';
+import ShadowingStudyPage from '@/features/shadowing/ShadowingStudyPage';
 
 export function AppRoutes() {
   return (
@@ -71,6 +73,8 @@ export function AppRoutes() {
                 <Route path="/ai-chat" element={<AiChatPlaceholder />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/admin/prompts" element={<AdminPromptsPage />} />
+                <Route path="/shadowing" element={<ShadowingHomePage />} />
+                <Route path="/shadowing/:id" element={<ShadowingStudyPage />} />
                 <Route path="/roleplay" element={<RoleplayLayout />}>
                   <Route index element={<DialoguesPage />} />
                   <Route path="expressions" element={<ExpressionsPage />} />

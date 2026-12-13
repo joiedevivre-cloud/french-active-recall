@@ -6,6 +6,7 @@ import { isAdminSession } from '@/lib/isAdmin';
 // existing screens, so nothing became unreachable when 단어장 took a slot.
 const ITEMS: { to: string; icon: string; label: string; desc?: string }[] = [
   { to: '/roleplay', icon: '🎭', label: 'Simulation orale · 역할극', desc: '교재 등록 · 핵심 표현 · 듣기/발음 · AI 역할극 · 외부 AI 프롬프트 · 모의시험 · 오답 노트' },
+  { to: '/shadowing', icon: '🎧', label: 'Shadowing — 원어민 듣기', desc: '원어민 영상·음성 업로드 · 문장/Chunk 반복 · A-B 반복 · 받아쓰기 · 녹음 비교' },
   { to: '/settings', icon: '⚙️', label: '설정' },
   { to: '/ai-chat', icon: '💬', label: 'AI 대화' },
   { to: '/practice', icon: '🎯', label: '문장 만들기 · 말하기 훈련', desc: '표현 선택 · 랜덤 · 작문/말하기 · 실전 회화 · 기록' },

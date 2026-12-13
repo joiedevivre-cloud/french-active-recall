@@ -283,6 +283,12 @@ const DEFAULTS: Record<string, () => Row> = {
   study_progress: () => ({ learned: false, correct_count: 0, wrong_count: 0, review_step: 0, next_review_date: null, last_studied_at: null }),
   roleplay_examples: () => ({ key_expression_id: null, turn_id: null, text_ko: null, structure: null, usage_ko: null, register_ko: null, difference_ko: null, level: null, topic: null, is_quebec: false, source_type: 'ai' }),
   thematic_vocabulary: () => ({ category_label: null, section: 'other', text_ko: null, example_fr: null, example_ko: null, source_type: 'ai', dialogue_id: null }),
+  shadowing_materials: () => ({ topic: null, mime_type: null, duration_sec: null, transcript_source: null, stt_model: null, stt_at: null, last_position_sec: 0, total_study_sec: 0, completed: false, favorite: false, settings: {}, deleted_at: null }),
+  shadowing_segments: () => ({
+    parent_id: null, start_sec: null, end_sec: null, timing_source: 'none', text_fr: '', text_fr_original: null, text_ko: null, ko_source: null, words: null, uncertain: false, uncertain_note: null,
+    listen_count: 0, shadow_count: 0, favorite: false, hard: false, done: false, analysis: null, analysis_model: null, analyzed_at: null,
+  }),
+  shadowing_loops: () => ({ label: null }),
 };
 
 function withDefaults(table: string, r: Row): Row {

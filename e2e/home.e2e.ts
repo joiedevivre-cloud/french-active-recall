@@ -14,7 +14,7 @@ for (const vp of VIEWPORTS) {
 
     // every existing card is kept; role-play sits right after practice; AI chat stays its own card
     const labels = (await cards.allTextContents()).map((t) => t.replace(/\s+/g, ' ').trim());
-    const order = ['수업 모드', '오늘의 학습', '문장·말하기 훈련', '실전 역할극 (Simulation orale)', 'AI 대화 시작', '전체 표현장', '학습 대시보드'];
+    const order = ['수업 모드', '오늘의 학습', '문장·말하기 훈련', '실전 역할극 (Simulation orale)', 'AI 대화 시작', '전체 표현장', 'Shadowing — 원어민 듣기', '학습 대시보드'];
     expect(order.map((l) => labels.findIndex((x) => x.includes(l)))).toEqual(order.map((_, i) => labels.findIndex((x) => x.includes(order[0])) + i));
 
     // practice and role-play share a row (same top), each card fully on screen horizontally
@@ -28,7 +28,7 @@ for (const vp of VIEWPORTS) {
 
     await page.screenshot({ path: testInfo.outputPath(`home-${vp.name}.png`), fullPage: true });
 
-    // the last (full-width) card can be scrolled clear of the fixed bottom nav and clicked
+    // the last card can be scrolled clear of the fixed bottom nav and clicked
     await page.getByRole('link', { name: /학습 대시보드/ }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
     await page.goBack();

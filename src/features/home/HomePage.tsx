@@ -85,8 +85,11 @@ export default function HomePage() {
           <div className="text-2xl">📚</div>
           <div className="mt-1 text-sm font-medium">전체 표현장</div>
         </Link>
-        {/* 7th card: full width so the grid has no orphan half cell */}
-        <Link to="/dashboard" className="col-span-2 rounded-2xl border border-slate-200 p-4 text-center dark:border-slate-800">
+        <Link to="/shadowing" className="rounded-2xl border border-slate-200 p-4 text-center dark:border-slate-800">
+          <div className="text-2xl">🎧</div>
+          <div className="mt-1 text-sm font-medium">Shadowing — 원어민 듣기</div>
+        </Link>
+        <Link to="/dashboard" className="rounded-2xl border border-slate-200 p-4 text-center dark:border-slate-800">
           <div className="text-2xl">📊</div>
           <div className="mt-1 text-sm font-medium">학습 대시보드</div>
         </Link>

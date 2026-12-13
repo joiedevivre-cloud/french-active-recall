@@ -71,11 +71,12 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-export function Select<T extends string | number>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label?: string }) {
+export function Select<T extends string | number>({ value, onChange, options, label, testId }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label?: string; testId?: string }) {
   return (
     <label className="inline-flex items-center gap-1 text-xs text-slate-500">
       {label}
       <select
+        data-testid={testId}
         value={String(value)}
         onChange={(e) => {
           const raw = e.target.value;
